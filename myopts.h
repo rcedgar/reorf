@@ -448,6 +448,7 @@ FLT_OPT(xt_small,			0.1,		0.0,		FLT_MAX)
 
 FLT_OPT(minpurity,			0.0,		0.0,		FLT_MAX)
 FLT_OPT(minpuritydelta,		0.0,		0.0,		FLT_MAX)
+FLT_OPT(maxorfnpct,			25.0,		0.0,		100.0)		// Discard ORF if more than this pct of its nts are N.
 
 FLAG_OPT(quiet)				// Show only errors and warning messages on the terminal.
 FLAG_OPT(compilerinfo)		// -

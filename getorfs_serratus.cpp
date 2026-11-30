@@ -39,8 +39,11 @@ static bool FrameSelected(int Frame, const vector<int> &Frames,
 	return false;
 	}
 
+// A stop-free frame whose nucleotides are more than MaxOrfNPct percent N is
+// not counted as endless, and ORFs over that limit are ignored for LEN.
 void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
-  uint MinCodonCount, bool PlusOnly, bool MinusOnly, string &Str)
+  uint MinCodonCount, double MaxOrfNPct, bool PlusOnly, bool MinusOnly,
+  string &Str)
 	{
 	Str.clear();
 
@@ -61,6 +64,9 @@ void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
 		int Frame = EndlessFrames[i];
 		if (!FrameSelected(Frame, Frames, PlusOnly, MinusOnly))
 			continue;
+		T.SetFrame(Frame);
+		if (T.GetNPct(0, T.m_CodonCount) > MaxOrfNPct)
+			continue;
 		KeptFrames.push_back(Frame);
 		KeptMets.push_back(EndlessHasMets[i]);
 		}
@@ -68,21 +74,6 @@ void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
 	const uint F = SIZE(KeptFrames);
 	if (F == 0)
 		{
-		bool Unrestricted = (!PlusOnly && !MinusOnly && !optset_frame);
-		if (Unrestricted)
-			{
-			int Frame = 0;
-			uint OrfIndex = UINT_MAX;
-			T.GetLongestOrf(Frame, OrfIndex);
-			if (OrfIndex != UINT_MAX)
-				{
-				uint OrfLength = T.m_OrfAaLengths[OrfIndex];
-				double Pct = (100.0*OrfLength)/double(QL);
-				Ps(Str, "maxorf=%u/%.1f", OrfLength, Pct);
-				}
-			return;
-			}
-
 		uint MaxLen = 0;
 		bool Any = false;
 		for (uint k = 0; k < SIZE(Frames); ++k)
@@ -97,11 +88,12 @@ void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
 			for (uint j = 0; j < SIZE(T.m_OrfAaLengths); ++j)
 				{
 				uint Len = T.m_OrfAaLengths[j];
-				if (Len > MaxLen)
-					{
-					MaxLen = Len;
-					Any = true;
-					}
+				if (Len <= MaxLen)
+					continue;
+				if (T.GetNPct(T.m_OrfAaStarts[j], Len) > MaxOrfNPct)
+					continue;
+				MaxLen = Len;
+				Any = true;
 				}
 			}
 		if (Any)

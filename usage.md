@@ -115,6 +115,7 @@ Both commands find ORFs and write the same files. The default topology differs s
 | `-longest_orf` | off | Report only the longest ORF in every output file. |
 | `-longest_orf_per_strand` | off | Report the longest plus-strand ORF and the longest minus-strand ORF in every output file. |
 | `-mincodons` N | 30 | Minimum ORF length in codons. |
+| `-maxorfnpct` P | 25 | Discard an ORF if more than P% of its nucleotides are N. |
 | `-sep` text | one space | Separator between label fields. |
 | `-circular` | off | Force circular topology. |
 | `-linear` | off | Force linear topology. |

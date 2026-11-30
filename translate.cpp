@@ -57,6 +57,11 @@
 //                       first). Ties keep the earlier ORF as above. Cannot
 //                       be combined with -longest_orf.
 //   -mincodons          minimum ORF length in codons (default 30)
+//   -maxorfnpct P       discard an ORF if more than P percent of its
+//                       nucleotides are N (default 25). The stop codon
+//                       counts only when -orfstyle includes 8. Discarded
+//                       ORFs get no orfN index. In -fevout, a stop-free
+//                       frame over the limit is not counted as endless.
 //   -orfstyle N         USEARCH bit field, applied only when this option is
 //                       set. Omitting it keeps methionine-to-stop ORFs (stop
 //                       omitted) and a stop-free ORF from the first methionine,
@@ -93,7 +98,8 @@
 
 void SeqToFasta(FILE *f, const char *Seq, unsigned L, const char *Label);
 void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
-  uint MinCodonCount, bool PlusOnly, bool MinusOnly, string &Str);
+  uint MinCodonCount, double MaxOrfNPct, bool PlusOnly, bool MinusOnly,
+  string &Str);
 
 void Usage()
 	{
@@ -130,6 +136,7 @@ void Usage()
 "  -longest_orf_per_strand\n"
 "                   report the longest ORF on each strand (plus first)\n"
 "  -mincodons N     minimum ORF length in codons (default 30)\n"
+"  -maxorfnpct P    discard ORF if more than P%% of its nts are N (default 25)\n"
 "  -orfstyle N      USEARCH bit field, used only when this option is set.\n"
 "                   Omitting it keeps methionine-to-stop ORFs, with the stop\n"
 "                   omitted, and a stop-free ORF from the first methionine\n"
@@ -219,7 +226,7 @@ static string MakeAlnRow(const Translator &T, uint AaStart, uint AaLength,
 	}
 
 static void AppendFrameOrfs(const Translator &T, const string &Label,
-  const string &Sep, uint &OrfIndex, bool EndlessOnly,
+  const string &Sep, uint &OrfIndex, bool EndlessOnly, double MaxOrfNPct,
   bool PlusOnly, bool MinusOnly, bool WantAa, bool WantNt, bool WantAln,
   vector<OrfHit> &Hits)
 	{
@@ -251,6 +258,8 @@ static void AppendFrameOrfs(const Translator &T, const string &Label,
 		bool Endless = EndlessVec[i];
 
 		if (EndlessOnly && !Endless)
+			continue;
+		if (T.GetNPct(AaStart, AaLength) > MaxOrfNPct)
 			continue;
 
 		uint NtStart = T.GetNtPos(AaStart, 0);
@@ -467,6 +476,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 	bool LongestOrf = opt(longest_orf);
 	bool LongestPerStrand = opt(longest_orf_per_strand);
 	uint MinCodonCount = opt(mincodons);
+	double MaxOrfNPct = opt(maxorfnpct);
 
 	string Sep = " ";
 	if (optset_sep)
@@ -539,7 +549,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 		if (fFev != 0 && !LongestOrf && !LongestPerStrand)
 			{
 			string FevStr;
-			GetFevStr(SIQ, Circular, Frames, MinCodonCount,
+			GetFevStr(SIQ, Circular, Frames, MinCodonCount, MaxOrfNPct,
 			  PlusOnly, MinusOnly, FevStr);
 			if (FevStr != "")
 				fprintf(fFev, "%s\t%s\n", SIQ->m_Label, FevStr.c_str());
@@ -557,7 +567,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 
 				T.SetFrame(Frame);
 				T.SetOrfs(MinCodonCount);
-				AppendFrameOrfs(T, Label, Sep, OrfIndex, EndlessOnly,
+				AppendFrameOrfs(T, Label, Sep, OrfIndex, EndlessOnly, MaxOrfNPct,
 				  PlusOnly, MinusOnly, WantAa, WantNt, WantAln, Hits);
 				}
 			if (LongestOrf)

@@ -55,6 +55,7 @@ public:
 	bool CurrentFrameIsEndless() const;
 	bool CurrentFrameHasMet() const;
 	uint GetMaxOrfLength() const;
+	double GetNPct(uint AaStart, uint AaLength) const;
 	void HasEndlessFrame(bool &Plus, bool &Minus);
 	void GetEndlessFrames(vector<int> &Frames, vector<bool> &HasMets);
 	void GetEndlessFrames2(int &PlusFrame, int &MinusFrame);

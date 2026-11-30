@@ -96,6 +96,8 @@ Commands:
                      Report the longest ORF on each strand
                      (default off).
   -mincodons N       Minimum ORF length in codons (default 30).
+  -maxorfnpct P      Discard an ORF if more than P% of its nucleotides
+                     are N (default 25).
   -sep text          Label-field separator (default one space).
   -circular          Force circular topology (default off).
   -linear            Force linear topology (default off).

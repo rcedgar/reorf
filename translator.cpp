@@ -576,6 +576,23 @@ uint Translator::GetMaxOrfLength() const
 	return MaxLen;
 	}
 
+// Percent of nucleotides in codons AaStart..AaStart+AaLength-1 of the
+// current frame that are N.
+double Translator::GetNPct(uint AaStart, uint AaLength) const
+	{
+	if (AaLength == 0)
+		return 0.0;
+	uint NCount = 0;
+	for (uint i = 0; i < AaLength; ++i)
+		for (uint b = 0; b < 3; ++b)
+			{
+			byte c = GetNt(AaStart + i, b);
+			if (c == 'N' || c == 'n')
+				++NCount;
+			}
+	return (100.0*NCount)/(3.0*AaLength);
+	}
+
 bool Translator::CurrentFrameHasMet() const
 	{
 	bool HasMet = false;
