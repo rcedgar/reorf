@@ -1,0 +1,316 @@
+Usage: reorf -command value [options]
+       reorf -version
+
+One command is required. A second command is an error.
+-name and --name are the same. The next argument is the value.
+Flags take no value and default to off.
+-frame -1 is valid: the token after -frame is the value.
+file: args.txt inserts arguments. # starts a comment.
+An unknown option is an error. An option the command does not
+read produces the warning "Option -name not used".
+An output file is created only when its filename is set.
+"-" is a filename.
+
+Examples:
+  reorf -getorfs reads.fasta -output orfs.faa -ntout orfs.fna
+  reorf -getorfs_serratus reads.fasta -fevout orfs.tsv -linear
+  reorf -translate reads.fasta -output aa.fasta -frame +1
+
+Global options:
+  -log file         Log file (default none). Some results go only here.
+  -quiet            Omit banner and terminal progress (default off).
+  -code N           NCBI translation table (default 1).
+  -fasta_cols N     FASTA line length (default 80). 0 = one line.
+  -trunclabels      Label ends at the first space (default off).
+  -keepgaps         Keep "-" and "." in input (default off: drop them).
+  -randseed N       Random seed (default time * process id).
+
+Other non-letter input bytes are skipped. An empty sequence is
+skipped with a warning.
+
+NCBI codes for -code:
+   1  Standard
+   2  Vertebrate mitochondrial
+   3  Yeast mitochondrial
+   4  Mold, protozoan, coelenterate mitochondrial; Mycoplasma
+   5  Invertebrate mitochondrial
+   6  Ciliate, Dasycladacean and Hexamita nuclear
+   9  Echinoderm and flatworm mitochondrial
+  10  Euplotid nuclear
+  11  Bacterial, archaeal and plant plastid
+  12  Alternative yeast nuclear
+  13  Ascidian mitochondrial
+  14  Alternative flatworm mitochondrial
+  16  Chlorophycean mitochondrial
+  21  Trematode mitochondrial
+  22  Scenedesmus obliquus mitochondrial
+  23  Thraustochytrium mitochondrial
+  24  Rhabdopleuridae mitochondrial
+  25  Candidate division SR1 and Gracilibacteria
+  26  Pachysolen tannophilus nuclear
+  27  Karyorelict nuclear
+  28  Condylostoma nuclear
+  29  Mesodinium nuclear
+  30  Peritrich nuclear
+  31  Blastocrithidia nuclear
+  33  Cephalodiscidae mitochondrial UAA-Tyr
+
+Commands:
+  -getorfs file            ORFs. Topology default: linear.
+  -getorfs_serratus file   ORFs. Topology default: circular.
+  -translate file          Full-frame amino-acid translations.
+  -rotate_motif file       Rotate each sequence to a motif.
+  -compos file             Base counts. -output is required.
+  -freq3 file              Codon-position differences from a pair TSV.
+  -freq3afa file           Codon-position differences from aligned FASTA.
+  -endless_prob value      Endless-ORF probabilities. Value ignored.
+  -evolve_neutral file     Stop rate after neutral mutation.
+  -phasim file             Simulated stop frequencies. File is output.
+  -wobblesim file          Simulated 5-mer counts. File is output.
+  -wobblemers file         5-mer counts from double-endless ORFs.
+  -mutable file            One-difference codon pairs. File is output.
+  -bicodons value          Overlapping-codon mutations. Value ignored.
+  -translatede file        Double-endless translations.
+  -bipal file              Codon alignment of the first two sequences.
+  -log_tables value        Every genetic code table. Value ignored.
+  -dsdn file               Not implemented. Exits immediately.
+  -version                 Print the version and exit. No value.
+
+-getorfs, -getorfs_serratus
+  Same outputs. -getorfs is linear unless -circular, -single_endless,
+  or -double_endless is set. -getorfs_serratus is circular unless
+  -linear is set.
+
+  -output file       Amino-acid ORF FASTA (default none).
+                     The terminal stop is omitted.
+  -ntout file        Nucleotide ORF FASTA (default none).
+                     Same records and labels as -output.
+  -fevout file       TSV: label, tab, maxorf=... (default none).
+  -alnout file       Nucleotide row, then one row per ORF
+                     (default none).
+  -frame F           One frame: +1 +2 +3 -1 -2 -3 (default all six).
+  -plus_only         Ignore minus frames (default off).
+  -minus_only        Ignore plus frames (default off).
+  -longest_orf       Report only the longest ORF (default off).
+  -longest_orf_per_strand
+                     Report the longest ORF on each strand
+                     (default off).
+  -mincodons N       Minimum ORF length in codons (default 30).
+  -sep text          Label-field separator (default one space).
+  -circular          Force circular topology (default off).
+  -linear            Force linear topology (default off).
+  -single_endless    Endless ORF on exactly one strand (default off).
+                     Write only endless ORFs. Forces circular.
+  -double_endless    Endless ORF on both strands (default off).
+                     Write only endless ORFs. Forces circular.
+  -code N            NCBI genetic code (default 1).
+  -fasta_cols N      See alignment width below (FASTA default 80).
+
+  -circular with -linear is an error. -linear with either endless
+  flag is an error. Both endless flags together is an error.
+  -longest_orf with -longest_orf_per_strand is an error.
+  -plus_only with -minus_only selects no frames. Endless filtering
+  inspects every valid frame; records then come from the selected
+  frames.
+
+How an ORF is defined
+  A start is any codon translated as M. The NCBI initiation marks are
+  not used. A codon translated as another amino acid stays that amino
+  acid, including TTG and CTG in the standard code. Every M is a start.
+  A later M inside an ORF does not open another ORF.
+
+  The starting M is included. The stop codon is excluded. FASTA omits
+  the stop, and -alnout shows it as *. -mincodons is the amino-acid
+  length from the starting M up to the stop (default 30). A shorter
+  ORF is dropped.
+
+  Frame with one or more stops:
+    An ORF runs from the first M after the previous stop to the next
+    stop. The first ORF in the frame runs from the first M to the
+    following stop. M codons in between stay inside that ORF. A stop
+    with no M since the previous stop produces no ORF.
+    On a linear sequence, the tail after the last stop produces no
+    ORF, whether or not that tail contains M.
+    On a circular sequence, one more ORF can cross the ends when an M
+    occurs after the last stop. That ORF starts at the last such M and
+    runs up to the first stop. An earlier M in that same tail is left
+    outside the ORF.
+
+  Frame with no stop:
+    Linear: one ORF from the first M through the end of the frame.
+    With no M, it starts at the first codon of the frame. It is not
+    marked endless.
+    Circular: one endless ORF of the whole frame. With an M, the
+    sequence starts at the first M and wraps, so the codons before
+    that M are at the end. With no M, it starts at the first codon
+    and the label gains m.
+
+  -circular and -linear select these rules. -getorfs defaults to
+  linear. -getorfs_serratus defaults to circular. -frame, -plus_only,
+  and -minus_only select frames and leave the rules unchanged.
+  -longest_orf and -longest_orf_per_strand run after this selection.
+  -single_endless and -double_endless keep a sequence when one strand
+  or both strands have a stop-free frame, then write only endless
+  ORFs. A stop-free frame qualifies with or without an M.
+  In -fevout, startless is a stop-free frame with no M. single,
+  double, and multi count stop-free frames that contain an M.
+  -translate does not use these rules. It writes every codon, with
+  * for stop and M for methionine.
+
+  -longest_orf keeps the greater codon length. Equal length prefers
+  the plus strand. The same strand keeps the earlier ORF in order
+  +1 +2 +3 -1 -2 -3, then the order found in the frame. orfN stays
+  the index from the full list.
+
+  -longest_orf_per_strand keeps the longest ORF on each strand, at
+  most two per sequence, plus strand first. A strand with no ORF
+  contributes nothing. Ties on one strand keep the earlier ORF as
+  for -longest_orf. orfN stays the index from the full list.
+
+  FASTA lines are 80 columns. Alignment blocks are 100 nucleotides.
+  Setting -fasta_cols changes both. 0 is one FASTA line and one
+  alignment block. Each amino acid is placed on the middle base of
+  its codon (* is stop). The terminal stop is shown in -alnout.
+  Two spaces and a label follow each row. A blank line separates
+  blocks.
+
+  -fevout without -longest_orf classifies stop-free frames as
+  maxorf=endless-single, endless-double, endless-multi/a/b, with
+  -startless/a/b when frames have no M. maxorf=LEN/PCT is
+  written when no selected frame is endless. LEN is the longest ORF
+  across those frames. PCT is 100 * amino-acid length / nucleotide
+  length. With -longest_orf the line is always maxorf=LEN/PCT.
+  With -longest_orf_per_strand the line is maxorf_plus=LEN/PCT, tab,
+  maxorf_minus=LEN/PCT; a strand with no ORF is left out.
+  A sequence with nothing to report produces no line.
+
+  ORF label:
+    input sep orfN sep codeC sep start-end/len(+frame)[Ce|Co][m]
+  start and end are 1-based nucleotide coordinates. len is the input
+  nucleotide length. C is the NCBI code number.
+  Ce  circular endless, length divisible by 3
+  Co  circular endless, length not divisible by 3
+  m   endless ORF with no M codon
+  See "How an ORF is defined" for start, stop, and wrap rules.
+
+-translate file
+  One amino-acid record per selected frame. The label is the input
+  label, a space, and frame+N or frame-N. Default topology is linear.
+
+  -output file       Amino-acid FASTA (default none).
+  -frame F           Translate this frame only (default all six).
+  -circular          Translate as circular (default off).
+  -single_endless    Keep an endless ORF on one strand (default off).
+                     Forces circular.
+  -double_endless    Keep endless ORFs on both strands (default off).
+                     Forces circular.
+  -code N            NCBI genetic code (default 1).
+  -fasta_cols N      FASTA line length (default 80). 0 = one line.
+
+  Both endless flags together is an error. -mincodons has no effect.
+
+-rotate_motif file
+  Sequences are circular. The best motif match is rotated to the
+  first amino acid. Ties keep the earlier frame in +1 +2 +3 -1 -2 -3,
+  then the earlier position. Output labels gain the suffix " rotated".
+
+  -motif text        Amino-acid motif (default empty).
+  -aaout file        Rotated amino-acid FASTA (default none).
+  -ntout file        Rotated nucleotide FASTA (default none).
+  -tsvout file       label, frame, amino-acid position (default none).
+  -frame F           Frames to search (default all six).
+  -code N            NCBI genetic code (default 1).
+  -fasta_cols N      FASTA line length (default 80). 0 = one line.
+
+-compos file
+  -output file is required. Columns, tab-separated: first word of
+  the label, length, A, C, G, T. Counting is case-insensitive.
+  Other letters are ignored.
+
+-freq3 file
+  TSV lines whose first field is A have five fields: A, query,
+  target, query nucleotide row, target nucleotide row. Rows are the
+  same length and a multiple of 3. A stop codon is an error. A codon
+  whose amino acid is a gap is skipped.
+
+  -nogaps            Skip a pair if either row contains "-" (default off).
+  -code N            NCBI genetic code (default 1).
+
+  Prints counts and fractions at codon positions 0, 1, and 2, then
+  Jiggle. The same text is copied to -log. -quiet hides the terminal
+  copy.
+
+-freq3afa file
+  Same summary as -freq3 for every unordered pair of aligned rows.
+  A codon is skipped when either amino acid is X, *, or a gap, and
+  when the next codon is X, *, or a gap. -code default 1.
+
+-endless_prob value
+  The value is required and ignored. The table is written to -log.
+  Codes 1 and 2. Lengths are multiples of 3, from 150, stepping by
+  50 through 500, by 100 through 1000, and by 250 through 1750.
+  Columns are P(at least one strand), P(both strands), and P(both
+  given at least one), for each code.
+
+  -iters N           Random sequences per length (default 1000).
+  -randseed N        Random seed (default time * process id).
+
+-evolve_neutral file
+  Each sequence must be endless on the plus strand in frame +1.
+  Sequences are circular. Identities are 99, 98, 95, 90, 80, and 70
+  percent. P(stop) is written to -log.
+
+  -iters N           Mutants per sequence per identity (default 10000).
+  -double_endless    Count a stop unless both strands stay endless
+                     (default off: test frame +1 only).
+  -code N            NCBI genetic code (default 1).
+  -randseed N        Random seed (default time * process id).
+
+-phasim file
+  The value is the output filename. Fixed at 10000 iterations.
+  Each sequence is a circular endless ORF of 150 through 499 codons.
+  Reports stop counts on the three minus frames.
+  -code default 1. -randseed default time * process id.
+
+-wobblesim file
+  The value is the output filename. Fixed at 10000000 iterations.
+  Codon count is 75 through 149. A sequence contributes when it is
+  endless on the minus strand and the plus/minus phase is 3.
+  Rows: 5-mer, count, frequency, including zeros.
+  -code default 1. -randseed default time * process id.
+
+-wobblemers file
+  Counts 5-mers from sequences that are endless on both strands with
+  plus/minus phase 3. Sequences are circular. Any other sequence is
+  an error. -output has the same columns as -wobblesim (default none).
+  -code default 1.
+
+-mutable file
+  The value is the output filename. Every codon is paired with each
+  one-base variant. Columns: codon, variant, amino acid, variant
+  amino acid, SYN or NON. Identical bases are lower case.
+  -code default 1.
+
+-bicodons value
+  The value is required and ignored. Every 4-mer and 5-mer is written
+  to -log, with mutations of the overlapping codon. -code default 1.
+
+-translatede file
+  Plus and minus translations are written to -log. Rows wrap at 80.
+  -code default 1.
+
+-bipal file
+  Aligned nucleotide FASTA. Sequences 0 and 1 are compared. After
+  gaps are stripped, both lengths must be multiples of 3. The codon
+  alignment is written to -log. -code default 1.
+
+-log_tables value
+  The value is required and ignored. Every genetic code is written
+  to -log, in internal codon order and in NCBI codon order.
+
+-dsdn file
+  Exits with "TODO -- not working at all :-(". The filename is
+  required and no result is written.
+
+-version
+  Prints the version and exits. No value.

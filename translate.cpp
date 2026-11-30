@@ -15,8 +15,9 @@
 //   -getorfs_serratus   circular, unless -linear is set
 //
 // Outputs, each written only when its filename is set. Sequence files list
-// every qualifying ORF unless -longest_orf is set.
-//   -output    amino-acid ORF FASTA. The terminal stop codon is omitted.
+// every qualifying ORF unless -longest_orf or -longest_orf_per_strand is set.
+//   -output    amino-acid ORF FASTA. The terminal stop codon is omitted
+//              unless -orfstyle includes 8.
 //   -ntout     nucleotide ORF FASTA, same records and labels as -output.
 //   -fevout    Serratus TSV: input label, tab, maxorf=...
 //              Without -longest_orf, stop-free frames are classified
@@ -26,13 +27,15 @@
 //              not one ORF per strand. PCT is 100 * amino-acid length /
 //              nucleotide length. With -longest_orf the line is always
 //              maxorf=LEN/PCT for the one selected ORF, including when a
-//              frame is endless. A sequence with nothing to report produces
+//              frame is endless. With -longest_orf_per_strand the line is
+//              maxorf_plus=LEN/PCT, tab, maxorf_minus=LEN/PCT; a strand with
+//              no ORF is left out. A sequence with nothing to report produces
 //              no line.
 //   -alnout    Forward nucleotide sequence on one row, then one row per
 //              reported ORF.
 //              Each amino acid is the single-letter code placed on the middle
 //              base of its codon ('*' = stop). The terminal stop is shown
-//              here even though FASTA omits it. Rows are split into blocks
+//              once, including when FASTA omits it. Rows are split into blocks
 //              of 100 nucleotides unless -fasta_cols is set (0 = one block).
 //              FASTA line length stays 80 when -fasta_cols is omitted.
 //              Two spaces and a label follow each row: the input FASTA label
@@ -48,7 +51,27 @@
 //                       plus strand. The same strand keeps the earlier ORF
 //                       (+1,+2,+3,-1,-2,-3, then the order found in the frame).
 //                       orfN stays the index from the full list.
+//   -longest_orf_per_strand
+//                       report the longest plus-strand ORF and the longest
+//                       minus-strand ORF (at most two per sequence, plus
+//                       first). Ties keep the earlier ORF as above. Cannot
+//                       be combined with -longest_orf.
 //   -mincodons          minimum ORF length in codons (default 30)
+//   -orfstyle N         USEARCH bit field, applied only when this option is
+//                       set. Omitting it keeps methionine-to-stop ORFs (stop
+//                       omitted) and a stop-free ORF from the first methionine,
+//                       or from the first codon if there is no methionine.
+//                       That is not the same as -orfstyle 5.
+//                         1  ORF may start at the first codon
+//                         2  ORF may start on the codon after a stop
+//                         4  linear ORF may end on the last codon
+//                         8  include the terminal stop as *
+//                       USEARCH's usual value is 5 (1+4). On a circular
+//                       sequence an open tail is closed at the next stop
+//                       across the origin. A circular frame with no stop is
+//                       still one endless ORF; bit 1 starts that ORF at the
+//                       first codon. A linear frame with no stop is reported
+//                       only when bit 4 is set and a start is allowed.
 //   -sep                label field separator (default space)
 //   -circular           force circular topology
 //   -linear             force linear topology
@@ -71,6 +94,75 @@
 void SeqToFasta(FILE *f, const char *Seq, unsigned L, const char *Label);
 void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
   uint MinCodonCount, bool PlusOnly, bool MinusOnly, string &Str);
+
+void Usage()
+	{
+	fprintf(stdout,
+"\n"
+"Usage:\n"
+"  reorf -getorfs fasta [options]\n"
+"  reorf -getorfs_serratus fasta [options]\n"
+"  reorf -h, --help\n"
+"\n"
+"Commands: version, log_tables, translate, getorfs, getorfs_serratus,\n"
+"  endless_prob, rotate_motif, bipal, mutable, phasim, bicodons, wobblemers,\n"
+"  translatede, wobblesim, dsdn, freq3, freq3afa, evolve_neutral, compos\n"
+"\n"
+"-getorfs is linear unless -circular, -single_endless, or -double_endless\n"
+"is set. -getorfs_serratus is circular unless -linear is set.\n"
+"\n"
+"Outputs, written only when the filename is set. Sequence files list every\n"
+"qualifying ORF unless -longest_orf or -longest_orf_per_strand is set.\n"
+"  -output    amino-acid ORF FASTA. The terminal stop is omitted unless\n"
+"             -orfstyle includes 8.\n"
+"  -ntout     nucleotide ORF FASTA, same records and labels as -output.\n"
+"  -fevout    Serratus TSV: input label, tab, maxorf=...\n"
+"  -alnout    forward nucleotide row, then one row per reported ORF.\n"
+"             Each amino acid is placed on the middle base of its codon\n"
+"             ('*' = stop). The terminal stop is shown once. Blocks are 100\n"
+"             nucleotides unless -fasta_cols is set (0 = one block).\n"
+"\n"
+"Other options:\n"
+"  -frame F         this frame only (+1,+2,+3,-1,-2,-3)\n"
+"  -plus_only       ignore minus frames\n"
+"  -minus_only      ignore plus frames\n"
+"  -longest_orf     report only the longest ORF\n"
+"  -longest_orf_per_strand\n"
+"                   report the longest ORF on each strand (plus first)\n"
+"  -mincodons N     minimum ORF length in codons (default 30)\n"
+"  -orfstyle N      USEARCH bit field, used only when this option is set.\n"
+"                   Omitting it keeps methionine-to-stop ORFs, with the stop\n"
+"                   omitted, and a stop-free ORF from the first methionine\n"
+"                   or from the first codon when there is no methionine.\n"
+"                   Omitting it is not the same as -orfstyle 5.\n"
+"                     1  ORF may start at the first codon\n"
+"                     2  ORF may start on the codon after a stop\n"
+"                     4  linear ORF may end on the last codon\n"
+"                     8  include the terminal stop as *\n"
+"                   USEARCH's usual value is 5 (1+4). On a circular sequence\n"
+"                   an open tail is closed at the next stop across the origin.\n"
+"                   A circular frame with no stop is still one endless ORF;\n"
+"                   bit 1 starts that ORF at the first codon. A linear frame\n"
+"                   with no stop is reported only when bit 4 is set and a\n"
+"                   start is allowed. Bit 8 counts the stop toward -mincodons.\n"
+"  -sep S           label field separator (default space)\n"
+"  -circular        force circular topology\n"
+"  -linear          force linear topology\n"
+"  -single_endless  one endless strand; write only endless ORFs; circular\n"
+"  -double_endless  endless ORF on both strands; write only those; circular\n"
+"  -code N          NCBI genetic code (default 1)\n"
+"\n"
+"-circular and -linear together is an error. -linear with -single_endless\n"
+"or -double_endless is an error. -longest_orf with -longest_orf_per_strand\n"
+"is an error.\n"
+"\n"
+"ORF label:\n"
+"  <input><sep>orfN<sep>codeC<sep>start-end/len(+frame)[Ce|Co][m]\n"
+"  Ce  circular endless, length divisible by 3\n"
+"  Co  circular endless, length not divisible by 3\n"
+"  m   endless ORF with no methionine\n"
+"\n");
+	}
 
 void GetFrames(vector<int> &Frames)
 	{
@@ -113,7 +205,9 @@ static string MakeAlnRow(const Translator &T, uint AaStart, uint AaLength,
 		asserta(Row[Pos] == ' ');
 		Row[Pos] = (char) T.GetAa(AaStart + Off);
 		}
-	if (HasStop)
+// Bit 8 already stored the stop as the last codon.
+	bool StopAtEnd = (AaLength > 0 && T.IsStop(AaStart + AaLength - 1));
+	if (HasStop && !StopAtEnd)
 		{
 		uint StopAa = AaStart + AaLength;
 		uint Pos = T.GetNtPos(StopAa, 1);
@@ -216,6 +310,27 @@ static void KeepLongestOrf(vector<OrfHit> &Hits)
 	if (Best != 0)
 		Hits[0] = Hits[Best];
 	Hits.resize(1);
+	}
+
+// Longest plus-strand hit, then longest minus-strand hit. A strand with no
+// hit contributes nothing. Ties keep the earlier hit.
+static void KeepLongestOrfPerStrand(vector<OrfHit> &Hits)
+	{
+	const uint N = SIZE(Hits);
+	int BestPlus = -1;
+	int BestMinus = -1;
+	for (uint i = 0; i < N; ++i)
+		{
+		int &Best = (Hits[i].Frame > 0 ? BestPlus : BestMinus);
+		if (Best < 0 || Hits[i].AaLength > Hits[Best].AaLength)
+			Best = int(i);
+		}
+	vector<OrfHit> Kept;
+	if (BestPlus >= 0)
+		Kept.push_back(Hits[BestPlus]);
+	if (BestMinus >= 0)
+		Kept.push_back(Hits[BestMinus]);
+	Hits.swap(Kept);
 	}
 
 static void WriteAlnout(FILE *f, const byte *Nt, uint NtL, const string &Label,
@@ -336,6 +451,8 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 		Die("-circular and -linear are incompatible");
 	if ((SingleEndless || DoubleEndless) && opt(linear))
 		Die("-linear cannot be combined with -single_endless or -double_endless");
+	if (opt(longest_orf) && opt(longest_orf_per_strand))
+		Die("-longest_orf and -longest_orf_per_strand are incompatible");
 
 	bool Circular = DefaultCircular;
 	if (optset_circular)
@@ -348,6 +465,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 	bool PlusOnly = opt(plus_only);
 	bool MinusOnly = opt(minus_only);
 	bool LongestOrf = opt(longest_orf);
+	bool LongestPerStrand = opt(longest_orf_per_strand);
 	uint MinCodonCount = opt(mincodons);
 
 	string Sep = " ";
@@ -418,7 +536,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 				continue;
 			}
 
-		if (fFev != 0 && !LongestOrf)
+		if (fFev != 0 && !LongestOrf && !LongestPerStrand)
 			{
 			string FevStr;
 			GetFevStr(SIQ, Circular, Frames, MinCodonCount,
@@ -427,7 +545,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 				fprintf(fFev, "%s\t%s\n", SIQ->m_Label, FevStr.c_str());
 			}
 
-		if (WantAa || WantNt || WantAln || LongestOrf)
+		if (WantAa || WantNt || WantAln || LongestOrf || LongestPerStrand)
 			{
 			vector<OrfHit> Hits;
 			uint OrfIndex = 0;
@@ -444,6 +562,8 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 				}
 			if (LongestOrf)
 				KeepLongestOrf(Hits);
+			else if (LongestPerStrand)
+				KeepLongestOrfPerStrand(Hits);
 			for (uint i = 0; i < SIZE(Hits); ++i)
 				{
 				if (WantAa)
@@ -461,6 +581,19 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 				double Pct = (100.0*OrfLength)/double(QL);
 				string FevStr;
 				Ps(FevStr, "maxorf=%u/%.1f", OrfLength, Pct);
+				fprintf(fFev, "%s\t%s\n", SIQ->m_Label, FevStr.c_str());
+				}
+			if (LongestPerStrand && fFev != 0 && SIZE(Hits) > 0)
+				{
+				string FevStr;
+				for (uint i = 0; i < SIZE(Hits); ++i)
+					{
+					uint OrfLength = Hits[i].AaLength;
+					double Pct = (100.0*OrfLength)/double(QL);
+					Psa(FevStr, "%smaxorf_%s=%u/%.1f",
+					  i == 0 ? "" : "\t",
+					  Hits[i].Frame > 0 ? "plus" : "minus", OrfLength, Pct);
+					}
 				fprintf(fFev, "%s\t%s\n", SIQ->m_Label, FevStr.c_str());
 				}
 			}

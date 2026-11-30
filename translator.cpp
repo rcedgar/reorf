@@ -211,6 +211,150 @@ void Translator::GetAaSubStr(uint AaStart, uint AaLength, string &AaStr) const
 		}
 	}
 
+static void PushOrf(Translator &T, uint Start, uint AaLength, bool HasStop,
+  bool HasMet, bool Endless)
+	{
+	if (Start == UINT_MAX)
+		return;
+	if (AaLength < T.m_OrfMinCodonCount)
+		return;
+	T.m_OrfAaStarts.push_back(Start);
+	T.m_OrfAaLengths.push_back(AaLength);
+	T.m_OrfHasStops.push_back(HasStop);
+	T.m_OrfHasMets.push_back(HasMet);
+	T.m_OrfEndless.push_back(Endless);
+	}
+
+// -orfstyle, used only when the option is set. Bits match USEARCH:
+//   1  ORF may start at the first codon of the frame
+//   2  ORF may start on the codon immediately after a stop
+//   4  a linear ORF may end on the last codon of the frame
+//   8  the terminal stop codon is part of the ORF
+// Omitting -orfstyle does not select the stored default of 5.
+// A circular open tail is closed at the next stop across the origin.
+// A circular frame with no stop is still one endless ORF.
+static void SetOrfsStyle(Translator &T, unsigned Style)
+	{
+	bool StartAtSeqStart = (Style & 1) != 0;
+	bool StartAfterStop = (Style & 2) != 0;
+	bool EndAtSeqEnd = (Style & 4) != 0;
+	bool IncludeStop = (Style & 8) != 0;
+
+	uint MetCount = 0;
+	uint FirstMet = UINT_MAX;
+	uint StopCount = 0;
+	for (uint AaPos = 0; AaPos < T.m_CodonCount; ++AaPos)
+		{
+		if (T.IsStop(AaPos))
+			++StopCount;
+		else if (T.IsMet(AaPos))
+			{
+			++MetCount;
+			if (FirstMet == UINT_MAX)
+				FirstMet = AaPos;
+			}
+		}
+
+	if (StopCount == 0)
+		{
+		if (T.m_Circular)
+			{
+			uint StartPos = 0;
+			bool HasMet = (MetCount > 0);
+			if (HasMet && !StartAtSeqStart)
+				StartPos = FirstMet;
+			PushOrf(T, StartPos, T.m_CodonCount, false, HasMet, true);
+			}
+		else if (EndAtSeqEnd)
+			{
+			uint StartPos = UINT_MAX;
+			if (StartAtSeqStart)
+				StartPos = 0;
+			else if (FirstMet != UINT_MAX)
+				StartPos = FirstMet;
+			if (StartPos != UINT_MAX)
+				{
+				uint AaLength = T.m_CodonCount - StartPos;
+				PushOrf(T, StartPos, AaLength, false, T.IsMet(StartPos), false);
+				}
+			}
+		return;
+		}
+
+	bool InOrf = StartAtSeqStart;
+	uint Start = 0;
+	uint FirstStop = UINT_MAX;
+	for (uint Pos = 0; Pos < T.m_CodonCount; ++Pos)
+		{
+		if (T.IsStop(Pos))
+			{
+			if (FirstStop == UINT_MAX)
+				FirstStop = Pos;
+			if (InOrf)
+				{
+				asserta(Pos >= Start);
+				uint AaLength = Pos - Start;
+				if (IncludeStop)
+					++AaLength;
+				PushOrf(T, Start, AaLength, true, T.IsMet(Start), false);
+				}
+			if (StartAfterStop)
+				{
+				InOrf = true;
+				Start = Pos + 1;
+				}
+			else
+				InOrf = false;
+			}
+		else if (!InOrf && T.IsMet(Pos))
+			{
+			InOrf = true;
+			Start = Pos;
+			}
+		}
+
+	if (!InOrf)
+		return;
+
+	if (T.m_Circular)
+		{
+		asserta(FirstStop != UINT_MAX);
+		if (Start < T.m_CodonCount)
+			{
+			uint AaLength = (T.m_CodonCount - Start) + FirstStop;
+			if (IncludeStop)
+				++AaLength;
+			PushOrf(T, Start, AaLength, true, T.IsMet(Start), false);
+			}
+		else if (Start == T.m_CodonCount)
+			{
+		// The stop is the last codon. The next ORF starts at codon 0
+		// unless that ORF was already emitted.
+			bool Already = false;
+			for (uint i = 0; i < SIZE(T.m_OrfAaStarts); ++i)
+				{
+				if (T.m_OrfAaStarts[i] == 0)
+					{
+					Already = true;
+					break;
+					}
+				}
+			if (!Already)
+				{
+				uint AaLength = FirstStop;
+				if (IncludeStop)
+					++AaLength;
+				PushOrf(T, 0, AaLength, true, T.IsMet(0), false);
+				}
+			}
+		}
+	else if (EndAtSeqEnd && Start < T.m_CodonCount)
+		{
+		uint AaLength = T.m_CodonCount - Start;
+		PushOrf(T, Start, AaLength, false, T.IsMet(Start), false);
+		}
+	}
+
 void Translator::SetOrfs(uint MinCodonCount)
 	{
 	m_OrfMinCodonCount = MinCodonCount;
@@ -220,6 +364,13 @@ void Translator::SetOrfs(uint MinCodonCount)
 	m_OrfHasStops.clear();
 	m_OrfHasMets.clear();
 	m_OrfEndless.clear();
+
+	if (optset_orfstyle)
+		{
+		SetOrfsStyle(*this, opt(orfstyle));
+		ValidateOrfs();
+		return;
+		}
 
 	vector<uint> PosVec;
 	vector<uint> IsMetVec;
@@ -336,15 +487,30 @@ void Translator::ValidateOrf(uint OrfIndex) const
 	asserta(AaLength >= m_OrfMinCodonCount);
 
 	if (HasMet)
-		asserta(IsMet(AaStart));
+		{
+		bool Found = false;
+		for (uint Off = 0; Off < AaLength; ++Off)
+			{
+			if (IsMet(AaStart + Off))
+				{
+				Found = true;
+				break;
+				}
+			}
+		asserta(Found);
+		}
 
 	if (HasStop)
-		asserta(IsStop(AaStart+AaLength));
-	else
 		{
-		asserta(m_Circular);
-		asserta(Endless);
+	// Bit 8 makes the stop the last codon. Otherwise it is the next codon.
+		bool StopAtEnd = (AaLength > 0 && IsStop(AaStart + AaLength - 1));
+		if (!StopAtEnd)
+			asserta(IsStop(AaStart + AaLength));
 		}
+	else if (Endless)
+		asserta(m_Circular);
+	else
+		asserta(!m_Circular);
 
 	uint NtStart = GetNtPos(AaStart, 0);
 	uint NtEnd = GetNtPos(AaStart + AaLength - 1, 2);

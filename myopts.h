@@ -206,7 +206,7 @@ UNS_OPT(stepwords,			8,			0,			UINT_MAX)	// -
 UNS_OPT(bump,				50,			0,			100)		// -
 UNS_OPT(rowlen,				80,			8,			UINT_MAX)	// Length of alignment row for -alnout.
 UNS_OPT(mincodons,			30,			1,			UINT_MAX)	// Min number of codons in an ORF.
-UNS_OPT(orfstyle,			(1+4),		0,			UINT_MAX)	// Options for ORF detection.
+UNS_OPT(orfstyle,			(1+4),		0,			UINT_MAX)	// When set: 1 start-at-begin, 2 start-after-stop, 4 end-at-end, 8 include stop. Omitted keeps methionine-to-stop.
 UNS_OPT(randseed,			1,			0,			UINT_MAX)	// Integer seed for random number generator.
 UNS_OPT(minsize,			0,			0,			UINT_MAX)	// Min cluster size.
 UNS_OPT(maxsize,			0,			0,			UINT_MAX)	// Min cluster size.
@@ -564,6 +564,7 @@ FLAG_OPT(single_endless)
 FLAG_OPT(plus_only)
 FLAG_OPT(minus_only)
 FLAG_OPT(longest_orf)			// Report only the longest ORF; plus strand wins a length tie.
+FLAG_OPT(longest_orf_per_strand)	// Report the longest ORF on each strand.
 FLAG_OPT(nogaps)
 
 VECTOR_OPT(fastq_mergepairs)

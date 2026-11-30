@@ -2063,6 +2063,7 @@ void Help()
 	{
 	PrintProgramInfo(stdout);
 	PrintCopyright(stdout);
+	Usage();
 	exit(0);
 	}
 
@@ -2643,6 +2644,11 @@ void MyCmdLine(int argc, char **argv)
 				{
 				void cmd_version();
 				cmd_version();
+				return;
+				}
+			if (LongName == "h" || LongName == "help")
+				{
+				Help();
 				return;
 				}
 			if (IsVectorOpt(LongName.c_str()))

@@ -319,6 +319,7 @@ void ProgressFileDone(const char *Format = 0, ...);
 void LogElapsedTimeAndRAM();
 void LogProgramInfoAndCmdLine();
 void Help();
+void Usage();
 
 inline unsigned ustrlen(const char *s) { return (unsigned) strlen(s); }
 inline unsigned ustrlen(const string &s) { return SIZE(s); }
