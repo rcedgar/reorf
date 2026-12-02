@@ -121,26 +121,31 @@ git config core.autocrlf false
 ```
 
 Like `core.filemode`, this lives in `.git/config`, so it applies to both Windows
-and WSL git and must be set per clone. Files are then checked out exactly as
-stored: currently LF for sources, CRLF for `reorf.vcxproj`, `reorf.vcxproj.filters`,
-`reorf.sln`, `.gitignore` and `genetic_code_tables.txt`. MSVC and Visual Studio handle LF source files fine.
+and WSL git and must be set per clone.
 
-For a repo-wide guarantee that does not depend on anyone's config, add a
-versioned `.gitattributes` (not present yet). For example:
+In addition, the repo has a versioned `.gitattributes` that fixes line endings
+regardless of anyone's config (it takes precedence over `core.autocrlf`):
 
 ```gitattributes
 *            text=auto
 *.cpp        text eol=lf
 *.h          text eol=lf
+*.inc        text eol=lf
 *.py         text eol=lf
 *.bash       text eol=lf
 Makefile     text eol=lf
 *.sln        text eol=crlf
-*.vcxproj*   text eol=crlf
+*.vcxproj    text eol=crlf
+*.vcxproj.filters text eol=crlf
 ```
 
-`.gitattributes` takes precedence over `core.autocrlf`. After adding it, run
-`git add --renormalize .` and commit any files whose stored line endings change.
+All text files are stored with LF in the repository. On checkout, Visual
+Studio project files (`.sln`, `.vcxproj`, `.vcxproj.filters`) get CRLF and
+everything else gets LF, on every platform. MSVC and Visual Studio handle LF
+source files fine. `git ls-files --eol` shows the result per file.
+
+If `.gitattributes` is changed, run `git add --renormalize .` and commit any
+files whose stored line endings change.
 
 ### Problem 3: index stat cache
 
