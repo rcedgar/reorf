@@ -87,6 +87,8 @@ uint Translator::CalcCodonCount(int Frame) const
 		}
 
 	uint n = uint(abs(Frame) - 1);
+	if (m_NtL < n + 3)
+		return 0;
 	uint N = (m_NtL - n)/3;
 	return N;
 	}
@@ -435,6 +437,9 @@ void Translator::SetOrfs(uint MinCodonCount)
 	m_OrfHasStops.clear();
 	m_OrfHasMets.clear();
 	m_OrfEndless.clear();
+
+	if (m_CodonCount == 0)
+		return;
 
 	if (optset_orfstyle)
 		{
