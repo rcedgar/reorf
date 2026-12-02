@@ -43,6 +43,7 @@
     <ClCompile Include="alpha.cpp" />
     <ClCompile Include="bicodons.cpp" />
     <ClCompile Include="bipal.cpp" />
+    <ClCompile Include="compos.cpp" />
     <ClCompile Include="dsdn.cpp" />
     <ClCompile Include="endlessprob.cpp" />
     <ClCompile Include="evolve_neutral.cpp" />
