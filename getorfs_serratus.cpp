@@ -41,14 +41,11 @@ static bool FrameSelected(int Frame, const vector<int> &Frames,
 
 // A stop-free frame whose nucleotides are more than MaxOrfNPct percent N is
 // not counted as endless, and ORFs over that limit are ignored for LEN.
-void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
-  uint MinCodonCount, double MaxOrfNPct, bool PlusOnly, bool MinusOnly,
-  string &Str)
+void GetFevStr(const byte *Q, uint QL, bool Circular,
+  const vector<int> &Frames, uint MinCodonCount, double MaxOrfNPct,
+  bool PlusOnly, bool MinusOnly, string &Str)
 	{
 	Str.clear();
-
-	const byte *Q = SIQ->m_Seq;
-	const uint QL = SIQ->m_L;
 
 	Translator T;
 	T.SetSeq(Q, QL, Circular);

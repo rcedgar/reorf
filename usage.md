@@ -123,6 +123,7 @@ Both commands find ORFs and write the same files. The default topology differs s
 | `-double_endless` | off | Keep sequences with an endless ORF on both strands. Write only endless ORFs. Forces circular. |
 | `-code` N | 1 | NCBI genetic code. |
 | `-fasta_cols` N | see below | FASTA line length, and alignment block width when set. |
+| `-threads` N | one per core, at most 10 | Worker threads. Output is the same for any thread count. |
 
 `-circular` together with `-linear` is an error. `-linear` together with `-single_endless` or `-double_endless` is an error. `-single_endless` and `-double_endless` together is an error. `-longest_orf` and `-longest_orf_per_strand` together is an error. `-plus_only` and `-minus_only` together leave no frame selected. Endless-sequence filtering inspects every valid frame; ORF records are then taken from the selected frames.
 
@@ -185,6 +186,7 @@ Writes one amino-acid record per selected frame. The label is the input label, a
 | `-double_endless` | off | Keep sequences with an endless ORF on both strands. Forces circular. |
 | `-code` N | 1 | NCBI genetic code. |
 | `-fasta_cols` N | 80 | FASTA line length. `0` writes one line. |
+| `-threads` N | one per core, at most 10 | Worker threads. Output is the same for any thread count. |
 
 `-single_endless` and `-double_endless` together is an error. `-mincodons` does not change this command.
 

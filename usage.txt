@@ -107,6 +107,8 @@ Commands:
                      Write only endless ORFs. Forces circular.
   -code N            NCBI genetic code (default 1).
   -fasta_cols N      See alignment width below (FASTA default 80).
+  -threads N         Worker threads (default one per core, at most
+                     10). Output is the same for any thread count.
 
   -circular with -linear is an error. -linear with either endless
   flag is an error. Both endless flags together is an error.
@@ -208,6 +210,8 @@ How an ORF is defined
                      Forces circular.
   -code N            NCBI genetic code (default 1).
   -fasta_cols N      FASTA line length (default 80). 0 = one line.
+  -threads N         Worker threads (default one per core, at most
+                     10). Output is the same for any thread count.
 
   Both endless flags together is an error. -mincodons has no effect.
 

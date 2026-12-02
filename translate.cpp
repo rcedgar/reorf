@@ -1,3 +1,8 @@
+#include <condition_variable>
+#include <deque>
+#include <functional>
+#include <mutex>
+#include <thread>
 #include "myutils.h"
 #include "alpha.h"
 #include "fastaseqsource.h"
@@ -85,6 +90,8 @@
 //   -double_endless     keep sequences with an endless ORF on both strands;
 //                       write only endless ORFs; forces circular
 //   -code               NCBI genetic code (default 1)
+//   -threads N          worker threads (default: one per core, at most 10).
+//                       Output is the same for any thread count.
 //
 // -circular and -linear together is an error. -linear with -single_endless
 // or -double_endless is an error. Endless-sequence filtering inspects every
@@ -96,8 +103,7 @@
 // Co = circular endless, length not divisible by 3
 // m  = endless ORF with no methionine
 
-void SeqToFasta(FILE *f, const char *Seq, unsigned L, const char *Label);
-void GetFevStr(const SeqInfo *SIQ, bool Circular, const vector<int> &Frames,
+void GetFevStr(const byte *Q, uint QL, bool Circular, const vector<int> &Frames,
   uint MinCodonCount, double MaxOrfNPct, bool PlusOnly, bool MinusOnly,
   string &Str);
 
@@ -158,6 +164,7 @@ void Usage()
 "  -single_endless  one endless strand; write only endless ORFs; circular\n"
 "  -double_endless  endless ORF on both strands; write only those; circular\n"
 "  -code N          NCBI genetic code (default 1)\n"
+"  -threads N       worker threads (default: one per core, at most 10)\n"
 "\n"
 "-circular and -linear together is an error. -linear with -single_endless\n"
 "or -double_endless is an error. -longest_orf with -longest_orf_per_strand\n"
@@ -342,10 +349,41 @@ static void KeepLongestOrfPerStrand(vector<OrfHit> &Hits)
 	Hits.swap(Kept);
 	}
 
-static void WriteAlnout(FILE *f, const byte *Nt, uint NtL, const string &Label,
-  const vector<OrfHit> &Hits, uint Cols)
+static void SeqToFastaStr(string &Str, const char *Seq, uint L,
+  const string &Label, uint RowLen)
 	{
-	if (f == 0 || NtL == 0)
+	if (L == 0)
+		return;
+	Str += '>';
+	Str += Label;
+	Str += '\n';
+	if (RowLen == 0)
+		{
+		Str.append(Seq, L);
+		Str += '\n';
+		return;
+		}
+	for (uint From = 0; From < L; From += RowLen)
+		{
+		uint n = min(RowLen, L - From);
+		Str.append(Seq + From, n);
+		Str += '\n';
+		}
+	}
+
+static void AlnRowToStr(string &Str, const char *Row, uint n,
+  const string &Label)
+	{
+	Str.append(Row, n);
+	Str += "  ";
+	Str += Label;
+	Str += '\n';
+	}
+
+static void AlnoutToStr(string &Str, const char *Nt, uint NtL,
+  const string &Label, const vector<OrfHit> &Hits, uint Cols)
+	{
+	if (NtL == 0)
 		return;
 
 	uint Block = Cols;
@@ -360,14 +398,198 @@ static void WriteAlnout(FILE *f, const byte *Nt, uint NtL, const string &Label,
 		uint n = NtL - From;
 		if (n > Block)
 			n = Block;
-		fprintf(f, "%.*s  %s\n", (int) n, (const char *) (Nt + From),
-		  Label.c_str());
+		AlnRowToStr(Str, Nt + From, n, Label);
 		for (uint i = 0; i < SIZE(Hits); ++i)
-			fprintf(f, "%.*s  %s\n", (int) n,
-			  Hits[i].AlnRow.c_str() + From, Hits[i].Label.c_str());
-		fprintf(f, "\n");
+			AlnRowToStr(Str, Hits[i].AlnRow.c_str() + From, n, Hits[i].Label);
+		Str += '\n';
 		From += n;
 		}
+	}
+
+///////////////////////////////////////////////////////////////////////////
+// Multi-threaded pipeline.
+//
+// A reader thread parses the FASTA file into batches of sequences. OpenMP
+// threads (-threads) process the sequences of a batch in parallel, each
+// appending its output to per-sequence strings. A writer thread writes the
+// strings in input order, so output is identical for any thread count.
+// A fixed pool of batches limits memory and makes the reader wait when
+// processing or writing falls behind.
+///////////////////////////////////////////////////////////////////////////
+
+struct PipeSeq
+	{
+	string Label;
+	string Seq;
+	};
+
+// One string per output file per sequence.
+static const uint PIPE_OUTS = 4;
+
+struct PipeOut
+	{
+	string Str[PIPE_OUTS];
+	};
+
+struct PipeBatch
+	{
+	vector<PipeSeq> Seqs;
+	vector<PipeOut> Outs;
+	uint Count = 0;
+	uint64 FilePos = 0;
+	};
+
+// Blocking FIFO. A null pointer marks end of input.
+class BatchQueue
+	{
+	mutex m_Lock;
+	condition_variable m_CV;
+	deque<PipeBatch *> m_Q;
+
+public:
+	void Push(PipeBatch *B)
+		{
+			{
+			lock_guard<mutex> Guard(m_Lock);
+			m_Q.push_back(B);
+			}
+		m_CV.notify_one();
+		}
+
+	PipeBatch *Pop()
+		{
+		unique_lock<mutex> Guard(m_Lock);
+		m_CV.wait(Guard, [this] { return !m_Q.empty(); });
+		PipeBatch *B = m_Q.front();
+		m_Q.pop_front();
+		return B;
+		}
+	};
+
+typedef function<void(const PipeSeq &, Translator &, PipeOut &)> PipeFn;
+
+static void RunPipeline(const string &InputFileName,
+  FILE *Files[PIPE_OUTS], const PipeFn &Fn)
+	{
+	const uint ThreadCount = GetRequestedThreadCount();
+	const uint BATCH_POOL = 2*ThreadCount + 4;
+	const uint MAX_BATCH_SEQS = 1024;
+	const uint64 MAX_BATCH_BYTES = 1024*1024;
+
+	FASTASeqSource SS;
+	SS.Open(InputFileName);
+	const uint64 FileSize = GetStdioFileSize64(SS.m_LR.m_f);
+	SeqInfo *SI = ObjMgr::GetSeqInfo();
+
+	vector<PipeBatch> Batches(BATCH_POOL);
+	BatchQueue FreeQ;
+	BatchQueue FullQ;
+	BatchQueue DoneQ;
+	for (uint i = 0; i < BATCH_POOL; ++i)
+		FreeQ.Push(&Batches[i]);
+
+	ProgressStep(0, 1000, "Processing");
+
+	thread Reader([&]()
+		{
+		for (;;)
+			{
+			PipeBatch *B = FreeQ.Pop();
+			B->Count = 0;
+			uint64 Bytes = 0;
+			while (B->Count < MAX_BATCH_SEQS && Bytes < MAX_BATCH_BYTES)
+				{
+				if (!SS.GetNext(SI))
+					break;
+				if (B->Count == SIZE(B->Seqs))
+					B->Seqs.resize(B->Count + 1);
+				PipeSeq &S = B->Seqs[B->Count++];
+				S.Label.assign(SI->m_Label);
+				S.Seq.assign((const char *) SI->m_Seq, SI->m_L);
+				Bytes += SI->m_L;
+				}
+			if (B->Count == 0)
+				{
+				FreeQ.Push(B);
+				FullQ.Push(0);
+				return;
+				}
+			B->FilePos = GetStdioFilePos64(SS.m_LR.m_f);
+			FullQ.Push(B);
+			}
+		});
+
+	thread Writer([&]()
+		{
+		uint64 SeqCount = 0;
+		for (;;)
+			{
+			PipeBatch *B = DoneQ.Pop();
+			if (B == 0)
+				{
+				ProgressStep(999, 1000, "Processing (%s seqs)",
+				  Int64ToStr(SeqCount));
+				return;
+				}
+			for (uint i = 0; i < B->Count; ++i)
+				for (uint k = 0; k < PIPE_OUTS; ++k)
+					{
+					const string &s = B->Outs[i].Str[k];
+					if (Files[k] != 0 && !s.empty())
+						WriteStdioFile64(Files[k], s.data(), s.size());
+					}
+			SeqCount += B->Count;
+			uint Mills = 1;
+			if (FileSize > 0)
+				Mills = uint((1000.0*B->FilePos)/double(FileSize));
+			if (Mills == 0)
+				Mills = 1;
+			if (Mills >= 999)
+				Mills = 998;
+			ProgressStep(Mills, 1000, "Processing (%s seqs)",
+			  Int64ToStr(SeqCount));
+			FreeQ.Push(B);
+			}
+		});
+
+	vector<Translator> Ts(ThreadCount);
+	for (;;)
+		{
+		PipeBatch *B = FullQ.Pop();
+		if (B == 0)
+			break;
+		if (SIZE(B->Outs) < B->Count)
+			B->Outs.resize(B->Count);
+		const int n = int(B->Count);
+#pragma omp parallel for schedule(dynamic, 4) num_threads(ThreadCount)
+		for (int i = 0; i < n; ++i)
+			{
+			PipeOut &O = B->Outs[i];
+			for (uint k = 0; k < PIPE_OUTS; ++k)
+				O.Str[k].clear();
+			Fn(B->Seqs[i], Ts[omp_get_thread_num()], O);
+			}
+		DoneQ.Push(B);
+		}
+	DoneQ.Push(0);
+	Reader.join();
+	Writer.join();
+	}
+
+static bool KeepEndless(Translator &T, bool SingleEndless, bool DoubleEndless)
+	{
+	if (!SingleEndless && !DoubleEndless)
+		return true;
+	bool PlusHasEndless = false;
+	bool MinusHasEndless = false;
+	T.HasEndlessFrame(PlusHasEndless, MinusHasEndless);
+	if (!PlusHasEndless && !MinusHasEndless)
+		return false;
+	if (DoubleEndless && (!PlusHasEndless || !MinusHasEndless))
+		return false;
+	if (SingleEndless && (PlusHasEndless && MinusHasEndless))
+		return false;
+	return true;
 	}
 
 void RunTranslate(const string &InputFileName)
@@ -380,51 +602,28 @@ void RunTranslate(const string &InputFileName)
 	FILE *fOut = CreateStdioFile(OutputFileName);
 	FILE *fNtOut = CreateStdioFile(opt(ntout));
 
-	FASTASeqSource SS;
-	SS.Open(InputFileName);
-
 	bool Circular = opt(circular);
-	if (optset_mincodons)
-		opt(mincodons);
-
 	bool SingleEndless = opt(single_endless);
 	bool DoubleEndless = opt(double_endless);
 	asserta(!(SingleEndless && DoubleEndless));
 	if (SingleEndless || DoubleEndless)
 		Circular = true;
-
-	Translator T;
-
-	SeqInfo *SIQ = ObjMgr::GetSeqInfo();
+	const uint RowLen = opt(fasta_cols);
 
 	vector<int> Frames;
 	GetFrames(Frames);
 
-	for (;;)
+	FILE *Files[PIPE_OUTS] = { fOut, 0, 0, 0 };
+	RunPipeline(InputFileName, Files,
+	  [&](const PipeSeq &S, Translator &T, PipeOut &Out)
 		{
-		bool Ok = SS.GetNext(SIQ);
-		if (!Ok)
-			break;
+		const uint QL = SIZE(S.Seq);
+		T.SetSeq((const byte *) S.Seq.c_str(), QL, Circular);
+		if (!KeepEndless(T, SingleEndless, DoubleEndless))
+			return;
 
-		const byte *Q = SIQ->m_Seq;
-		const uint QL = SIQ->m_L;
-		const string Label = string(SIQ->m_Label);
-
-		T.SetSeq(Q, QL, Circular);
-
-		if (SingleEndless || DoubleEndless)
-			{
-			bool PlusHasEndless = false;
-			bool MinusHasEndless = false;
-			T.HasEndlessFrame(PlusHasEndless, MinusHasEndless);
-			if (!PlusHasEndless && !MinusHasEndless)
-				continue;
-			if (DoubleEndless && (!PlusHasEndless || !MinusHasEndless))
-				continue;
-			if (SingleEndless && (PlusHasEndless && MinusHasEndless))
-				continue;
-			}
-
+		string AaStr;
+		string OutLabel;
 		for (uint k = 0; k < SIZE(Frames); ++k)
 			{
 			int Frame = Frames[k];
@@ -432,16 +631,13 @@ void RunTranslate(const string &InputFileName)
 				continue;
 
 			T.SetFrame(Frame);
-			string AaStr;
 			T.GetAaStr(AaStr);
-
-			string OutLabel;
-			OutLabel = Label;
+			OutLabel = S.Label;
 			Psa(OutLabel, " frame%+d", Frame);
-			SeqToFasta(fOut, (const byte *) AaStr.c_str(), SIZE(AaStr),
-			  OutLabel.c_str());
+			SeqToFastaStr(Out.Str[0], AaStr.c_str(), SIZE(AaStr), OutLabel,
+			  RowLen);
 			}
-		}
+		});
 
 	CloseStdioFile(fOut);
 	CloseStdioFile(fNtOut);
@@ -471,12 +667,15 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 	if (SingleEndless || DoubleEndless)
 		Circular = true;
 
-	bool PlusOnly = opt(plus_only);
-	bool MinusOnly = opt(minus_only);
-	bool LongestOrf = opt(longest_orf);
-	bool LongestPerStrand = opt(longest_orf_per_strand);
-	uint MinCodonCount = opt(mincodons);
-	double MaxOrfNPct = opt(maxorfnpct);
+	const bool PlusOnly = opt(plus_only);
+	const bool MinusOnly = opt(minus_only);
+	const bool LongestOrf = opt(longest_orf);
+	const bool LongestPerStrand = opt(longest_orf_per_strand);
+	const uint MinCodonCount = opt(mincodons);
+	const double MaxOrfNPct = opt(maxorfnpct);
+	const uint RowLen = opt(fasta_cols);
+	if (optset_orfstyle)
+		opt(orfstyle);
 
 	string Sep = " ";
 	if (optset_sep)
@@ -491,124 +690,94 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 	FILE *fFev = CreateStdioFile(opt(fevout));
 	FILE *fAln = CreateStdioFile(opt(alnout));
 
-	FASTASeqSource SS;
-	SS.Open(InputFileName);
-	uint64 FileSize = GetStdioFileSize64(SS.m_LR.m_f);
-
 	vector<int> Frames;
 	GetFrames(Frames);
 
-	SeqInfo *SIQ = ObjMgr::GetSeqInfo();
-	Translator T;
+	const bool WantAa = (fAa != 0);
+	const bool WantNt = (fNt != 0);
+	const bool WantFev = (fFev != 0);
+	const bool WantAln = (fAln != 0);
+	const bool EndlessOnly = (SingleEndless || DoubleEndless);
 
-	bool WantAa = (fAa != 0);
-	bool WantNt = (fNt != 0);
-	bool WantAln = (fAln != 0);
-	bool EndlessOnly = (SingleEndless || DoubleEndless);
-
-	uint SeqCount = 0;
-	ProgressStep(0, 1000, "Processing");
-	for (;;)
+	FILE *Files[PIPE_OUTS] = { fAa, fNt, fFev, fAln };
+	RunPipeline(InputFileName, Files,
+	  [&](const PipeSeq &S, Translator &T, PipeOut &Out)
 		{
-		bool Ok = SS.GetNext(SIQ);
-		if (!Ok)
-			break;
+		string &AaOut = Out.Str[0];
+		string &NtOut = Out.Str[1];
+		string &FevOut = Out.Str[2];
+		string &AlnOut = Out.Str[3];
 
-		++SeqCount;
-		if (SeqCount%1000 == 0)
-			{
-			uint64 FilePos = GetStdioFilePos64(SS.m_LR.m_f);
-			double Fract = double(FilePos)/double(FileSize);
-			uint Mills = uint(Fract*1000);
-			if (Mills == 0)
-				Mills = 1;
-			if (Mills >= 999)
-				Mills = 998;
-			ProgressStep(Mills, 1000, "Processing (%s seqs)", IntToStr(SeqCount));
-			}
-
-		const byte *Q = SIQ->m_Seq;
-		const uint QL = SIQ->m_L;
-		const string Label = string(SIQ->m_Label);
+		const byte *Q = (const byte *) S.Seq.c_str();
+		const uint QL = SIZE(S.Seq);
+		const string &Label = S.Label;
 
 		T.SetSeq(Q, QL, Circular);
+		if (!KeepEndless(T, SingleEndless, DoubleEndless))
+			return;
 
-		if (EndlessOnly)
-			{
-			bool PlusHasEndless = false;
-			bool MinusHasEndless = false;
-			T.HasEndlessFrame(PlusHasEndless, MinusHasEndless);
-			if (!PlusHasEndless && !MinusHasEndless)
-				continue;
-			if (DoubleEndless && (!PlusHasEndless || !MinusHasEndless))
-				continue;
-			if (SingleEndless && (PlusHasEndless && MinusHasEndless))
-				continue;
-			}
-
-		if (fFev != 0 && !LongestOrf && !LongestPerStrand)
+		if (WantFev && !LongestOrf && !LongestPerStrand)
 			{
 			string FevStr;
-			GetFevStr(SIQ, Circular, Frames, MinCodonCount, MaxOrfNPct,
+			GetFevStr(Q, QL, Circular, Frames, MinCodonCount, MaxOrfNPct,
 			  PlusOnly, MinusOnly, FevStr);
 			if (FevStr != "")
-				fprintf(fFev, "%s\t%s\n", SIQ->m_Label, FevStr.c_str());
+				FevOut += Label + "\t" + FevStr + "\n";
 			}
 
-		if (WantAa || WantNt || WantAln || LongestOrf || LongestPerStrand)
-			{
-			vector<OrfHit> Hits;
-			uint OrfIndex = 0;
-			for (uint k = 0; k < SIZE(Frames); ++k)
-				{
-				int Frame = Frames[k];
-				if (!T.ValidFrame(Frame))
-					continue;
+		if (!(WantAa || WantNt || WantAln || LongestOrf || LongestPerStrand))
+			return;
 
-				T.SetFrame(Frame);
-				T.SetOrfs(MinCodonCount);
-				AppendFrameOrfs(T, Label, Sep, OrfIndex, EndlessOnly, MaxOrfNPct,
-				  PlusOnly, MinusOnly, WantAa, WantNt, WantAln, Hits);
-				}
-			if (LongestOrf)
-				KeepLongestOrf(Hits);
-			else if (LongestPerStrand)
-				KeepLongestOrfPerStrand(Hits);
+		vector<OrfHit> Hits;
+		uint OrfIndex = 0;
+		for (uint k = 0; k < SIZE(Frames); ++k)
+			{
+			int Frame = Frames[k];
+			if (!T.ValidFrame(Frame))
+				continue;
+
+			T.SetFrame(Frame);
+			T.SetOrfs(MinCodonCount);
+			AppendFrameOrfs(T, Label, Sep, OrfIndex, EndlessOnly, MaxOrfNPct,
+			  PlusOnly, MinusOnly, WantAa, WantNt, WantAln, Hits);
+			}
+		if (LongestOrf)
+			KeepLongestOrf(Hits);
+		else if (LongestPerStrand)
+			KeepLongestOrfPerStrand(Hits);
+		for (uint i = 0; i < SIZE(Hits); ++i)
+			{
+			if (WantAa)
+				SeqToFastaStr(AaOut, Hits[i].AaSeq.c_str(),
+				  SIZE(Hits[i].AaSeq), Hits[i].Label, RowLen);
+			if (WantNt)
+				SeqToFastaStr(NtOut, Hits[i].NtSeq.c_str(),
+				  SIZE(Hits[i].NtSeq), Hits[i].Label, RowLen);
+			}
+		if (WantAln)
+			AlnoutToStr(AlnOut, S.Seq.c_str(), QL, Label, Hits, AlnCols);
+		if (LongestOrf && WantFev && SIZE(Hits) > 0)
+			{
+			uint OrfLength = Hits[0].AaLength;
+			double Pct = (100.0*OrfLength)/double(QL);
+			string FevStr;
+			Ps(FevStr, "maxorf=%u/%.1f", OrfLength, Pct);
+			FevOut += Label + "\t" + FevStr + "\n";
+			}
+		if (LongestPerStrand && WantFev && SIZE(Hits) > 0)
+			{
+			string FevStr;
 			for (uint i = 0; i < SIZE(Hits); ++i)
 				{
-				if (WantAa)
-					SeqToFasta(fAa, Hits[i].AaSeq.c_str(), SIZE(Hits[i].AaSeq),
-					  Hits[i].Label.c_str());
-				if (WantNt)
-					SeqToFasta(fNt, Hits[i].NtSeq.c_str(), SIZE(Hits[i].NtSeq),
-					  Hits[i].Label.c_str());
-				}
-			if (WantAln)
-				WriteAlnout(fAln, Q, QL, Label, Hits, AlnCols);
-			if (LongestOrf && fFev != 0 && SIZE(Hits) > 0)
-				{
-				uint OrfLength = Hits[0].AaLength;
+				uint OrfLength = Hits[i].AaLength;
 				double Pct = (100.0*OrfLength)/double(QL);
-				string FevStr;
-				Ps(FevStr, "maxorf=%u/%.1f", OrfLength, Pct);
-				fprintf(fFev, "%s\t%s\n", SIQ->m_Label, FevStr.c_str());
+				Psa(FevStr, "%smaxorf_%s=%u/%.1f",
+				  i == 0 ? "" : "\t",
+				  Hits[i].Frame > 0 ? "plus" : "minus", OrfLength, Pct);
 				}
-			if (LongestPerStrand && fFev != 0 && SIZE(Hits) > 0)
-				{
-				string FevStr;
-				for (uint i = 0; i < SIZE(Hits); ++i)
-					{
-					uint OrfLength = Hits[i].AaLength;
-					double Pct = (100.0*OrfLength)/double(QL);
-					Psa(FevStr, "%smaxorf_%s=%u/%.1f",
-					  i == 0 ? "" : "\t",
-					  Hits[i].Frame > 0 ? "plus" : "minus", OrfLength, Pct);
-					}
-				fprintf(fFev, "%s\t%s\n", SIQ->m_Label, FevStr.c_str());
-				}
+			FevOut += Label + "\t" + FevStr + "\n";
 			}
-		}
-	ProgressStep(999, 1000, "Processing (%s seqs)", IntToStr(SeqCount));
+		});
 
 	CloseStdioFile(fAa);
 	CloseStdioFile(fNt);

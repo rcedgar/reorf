@@ -791,25 +791,13 @@ double GetUsableMemBytes()
 	return RAM;
 	}
 
-static char **g_ThreadStrs;
-static unsigned g_ThreadStrCount;
-
+// One buffer per thread, including threads not created by OpenMP
+// (omp_get_thread_num() is 0 for all of those).
 static char *GetThreadStr()
 	{
-	unsigned ThreadIndex = GetThreadIndex();
-	if (ThreadIndex >= g_ThreadStrCount)
-		{
-		unsigned NewThreadStrCount = ThreadIndex + 4;
-		char **NewThreadStrs = myalloc(char *, NewThreadStrCount);
-		zero(NewThreadStrs, NewThreadStrCount);
-		if (g_ThreadStrCount > 0)
-			memcpy(NewThreadStrs, g_ThreadStrs, g_ThreadStrCount*sizeof(char *));
-		g_ThreadStrs = NewThreadStrs;
-		g_ThreadStrCount = NewThreadStrCount;
-		}
-	if (g_ThreadStrs[ThreadIndex] == 0)
-		g_ThreadStrs[ThreadIndex] = myalloc(char, MAX_FORMATTED_STRING_LENGTH+1);
-	char *Str = g_ThreadStrs[ThreadIndex];
+	static thread_local char *Str = 0;
+	if (Str == 0)
+		Str = (char *) malloc(MAX_FORMATTED_STRING_LENGTH+1);
 	return Str;
 	}
 
