@@ -1,0 +1,164 @@
+# Embedding the git hash in the binary
+
+`reorf -version` (and the banner printed by `Version()`) shows the git commit
+the binary was built from, e.g.
+
+```
+reorf v1.0.912de09_linux64          clean build
+reorf v1.0.912de09-dirty_linux64    built with uncommitted changes to tracked files
+reorf v1.0.nogit_linux64            built outside a git checkout / git not found
+```
+
+## How it works
+
+| File | Role |
+|------|------|
+| `py/gitver.py` | Runs `git describe --always --dirty --abbrev=7 --exclude=*` and writes `gitver.h` |
+| `gitver.h` | Generated, **not versioned** (listed in `.gitignore`). Contains `#define GIT_HASH "..."` |
+| `myutils.cpp` | `#include "gitver.h"` and `const char *GIT_VERSION = GIT_HASH;` |
+| `myutils.h` | `extern const char *GIT_VERSION;` |
+| `Makefile` | Target `gitver.h : FORCE` runs the script on every `make`; only `o/myutils.o` depends on it |
+| `reorf.vcxproj` | Pre-build event `python "$(ProjectDir)py\gitver.py" "$(ProjectDir)gitver.h"` in all configurations |
+
+Design points:
+
+- **No infinite regress.** The hash is stored only in `gitver.h`, which git
+  ignores. Generating it therefore cannot change the commit hash or make the
+  tree dirty.
+- **No needless rebuilds.** The script rewrites `gitver.h` only when its
+  contents change, so its timestamp, and hence `myutils.o`, is updated only
+  when the hash or dirty state changes. `gitver.h` is deliberately not in the
+  Makefile's `HDRS` list, which would recompile every object.
+- **`--dirty`** considers tracked files only; untracked files do not make the
+  build dirty. `git describe` refreshes the index first, so a file whose
+  timestamp changed but whose content did not is not reported as dirty.
+- **`--exclude=*`** ignores tags so the output is always the bare short hash,
+  even if tags are added later.
+- **Fallback.** If git is missing or the source is not a git checkout (e.g. a
+  tarball), the version is `nogit` and the build still succeeds.
+- The dirty flag reflects the working tree *at build time*. Committing
+  afterwards does not change an already-built binary; rebuild to get the clean
+  hash.
+
+Requirements: `python3` on Linux/macOS, `python` on the Windows PATH for
+Visual Studio builds, and git >= 2.13 (for `--exclude`).
+
+## Harmonizing git between Windows, Linux and WSL
+
+The same working directory (`C:\src\reorf` = `/mnt/c/src/reorf`) may be used by
+both Git for Windows and WSL's Linux git. The two disagree about file metadata
+unless configured consistently, and any disagreement shows up as spurious
+`-dirty` in the version string and modified files in `git status` on one side
+only.
+
+### Diagnosing
+
+Run on each side and compare:
+
+```bash
+git status --short
+git describe --always --dirty --exclude='*'
+git diff --summary          # "mode change 100755 => 100644" = file-mode problem
+git diff --stat             # files listed with 0 insertions/deletions = mode or EOL problem
+git ls-files --eol          # i/ = line endings in repo, w/ = in working tree
+git config --show-origin --get-all core.filemode
+git config --show-origin --get-all core.autocrlf
+```
+
+From WSL you can run Windows git directly as `git.exe` to compare both sides
+in one terminal.
+
+### Problem 1: executable bit (`core.filemode`)
+
+Windows has no executable bit. WSL mounts `C:` via drvfs; depending on
+`/etc/wsl.conf` mount options (`metadata`, `umask`, `fmask`), files there may
+appear executable to Linux, so commits made from WSL record them as mode
+`100755`. Git for Windows then sees `100644` and reports every such file as
+modified, with no content change.
+
+Fix: tell git to ignore the executable bit. This setting is in `.git/config`,
+which is read by **both** Windows git and WSL git, so set it once per clone:
+
+```bash
+git config core.filemode false
+```
+
+Notes:
+
+- `.git/config` is not versioned. **Every new clone** that is shared between
+  Windows and WSL needs this command.
+- Git for Windows sets `core.filemode=false` automatically when it creates a
+  clone, but a clone made from WSL/Linux gets `true`, which is the case that
+  breaks.
+- A clone on a native Linux filesystem (e.g. `~/src/reorf`, not under `/mnt/`)
+  that is only used from Linux should keep the default `core.filemode=true`,
+  because there the executable bit is real and meaningful (e.g. for scripts in
+  `bash/`).
+- Optional cleanup: list files committed as executable with
+  `git ls-files -s | grep ^100755` and clear the bit with
+  `git update-index --chmod=-x FILE`, then commit. With `core.filemode=false`
+  this is cosmetic.
+
+### Problem 2: line endings (`core.autocrlf`)
+
+Default settings differ by platform:
+
+| Platform | Typical setting | Where |
+|----------|-----------------|-------|
+| Git for Windows | `core.autocrlf=true` (convert LF->CRLF on checkout, CRLF->LF on commit) | system config, `C:/Program Files/Git/etc/gitconfig` |
+| Linux / WSL | unset (`false`) or `input` (CRLF->LF on commit only) | `~/.gitconfig` |
+| macOS | unset (`false`) | |
+
+When one working directory is shared, the two sides then convert differently,
+which can produce spurious modifications and warnings such as
+`LF will be replaced by CRLF the next time Git touches it`.
+
+Recommended fix for a shared working directory: override both sides with the
+same repo-local value, so neither converts:
+
+```bash
+git config core.autocrlf false
+```
+
+Like `core.filemode`, this lives in `.git/config`, so it applies to both Windows
+and WSL git and must be set per clone. Files are then checked out exactly as
+stored: currently LF for sources, CRLF for `reorf.vcxproj`, `reorf.vcxproj.filters`,
+`reorf.sln`, `.gitignore` and `genetic_code_tables.txt`. MSVC and Visual Studio handle LF source files fine.
+
+For a repo-wide guarantee that does not depend on anyone's config, add a
+versioned `.gitattributes` (not present yet). For example:
+
+```gitattributes
+*            text=auto
+*.cpp        text eol=lf
+*.h          text eol=lf
+*.py         text eol=lf
+*.bash       text eol=lf
+Makefile     text eol=lf
+*.sln        text eol=crlf
+*.vcxproj*   text eol=crlf
+```
+
+`.gitattributes` takes precedence over `core.autocrlf`. After adding it, run
+`git add --renormalize .` and commit any files whose stored line endings change.
+
+### Problem 3: index stat cache
+
+Windows git and WSL git record different stat information (inode, timestamps)
+in `.git/index`. After switching sides, the first git command refreshes the
+index, which can be slow on a large tree but is harmless. It does not cause
+false dirtiness: `git status` and `git describe --dirty` both refresh before
+comparing.
+
+### Checklist for a new clone shared by Windows and WSL
+
+```bash
+cd /mnt/c/src/reorf          # or C:\src\reorf in PowerShell
+git config core.filemode false
+git config core.autocrlf false
+git.exe status --short       # from WSL: Windows git view, should be empty
+git status --short           # WSL git view, should be empty
+```
+
+Both `git describe --always --dirty --exclude='*'` commands (Windows and WSL)
+should print the same hash with no `-dirty`.
