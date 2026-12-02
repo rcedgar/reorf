@@ -74,7 +74,7 @@ OBJS = \
   o/wobblemers.o \
   o/wobblesim.o \
 
-.PHONY: clean
+.PHONY: clean FORCE
 
 o/reorf : o/ $(OBJS)
 	$(CXX) $(LDFLAGS) $(OBJS) -o $@
@@ -83,8 +83,13 @@ o/reorf : o/ $(OBJS)
 o/ :
 	mkdir -p o/
 
+gitver.h : FORCE
+	python3 py/gitver.py gitver.h
+
+o/myutils.o : gitver.h
+
 o/%.o : %.cpp $(HDRS)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c -o $@ $<
 
 clean:
-	-rm -rf o/
+	-rm -rf o/ gitver.h

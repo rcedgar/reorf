@@ -5,6 +5,7 @@
 
 # RCE added
 o/
+gitver.h
 [Ll]inux/
 Darwin/
 CYGWIN*/

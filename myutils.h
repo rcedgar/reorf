@@ -139,7 +139,7 @@ unsigned GetElapsedSecs();
 void mysleep(unsigned ms);
 void mylistdir(const string &DirName, vector<string> &FileNames);
 void Version(FILE *f);
-extern const char *SVN_VERSION;
+extern const char *GIT_VERSION;
 
 #if	RCE_MALLOC
 

@@ -29,6 +29,7 @@
     <ClInclude Include="linereader.h" />
     <ClInclude Include="lockobj.h" />
     <ClInclude Include="myopts.h" />
+    <ClInclude Include="gitver.h" />
     <ClInclude Include="myutils.h" />
     <ClInclude Include="obj.h" />
     <ClInclude Include="objmgr.h" />
@@ -129,23 +130,23 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <LinkIncremental>true</LinkIncremental>
     <GenerateManifest>false</GenerateManifest>
-    <PreBuildEventUseInBuild>false</PreBuildEventUseInBuild>
+    <PreBuildEventUseInBuild>true</PreBuildEventUseInBuild>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
     <LinkIncremental>true</LinkIncremental>
     <GenerateManifest>false</GenerateManifest>
-    <PreBuildEventUseInBuild>false</PreBuildEventUseInBuild>
+    <PreBuildEventUseInBuild>true</PreBuildEventUseInBuild>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
     <LinkIncremental>false</LinkIncremental>
     <GenerateManifest>false</GenerateManifest>
-    <PreBuildEventUseInBuild>false</PreBuildEventUseInBuild>
+    <PreBuildEventUseInBuild>true</PreBuildEventUseInBuild>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <LinkIncremental>false</LinkIncremental>
     <GenerateManifest>false</GenerateManifest>
     <OutDir>$(SolutionDir)$(Platform)\$(Configuration)\</OutDir>
-    <PreBuildEventUseInBuild>false</PreBuildEventUseInBuild>
+    <PreBuildEventUseInBuild>true</PreBuildEventUseInBuild>
   </PropertyGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
@@ -169,10 +170,10 @@
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
     </Link>
     <PreBuildEvent>
-      <Command>call c:/bat/svnversion.bat</Command>
+      <Command>python "$(ProjectDir)py\gitver.py" "$(ProjectDir)gitver.h"</Command>
     </PreBuildEvent>
     <PreBuildEvent>
-      <Message>svnversion.bat</Message>
+      <Message>gitver.py</Message>
     </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
@@ -198,10 +199,10 @@
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
     </Link>
     <PreBuildEvent>
-      <Command>call c:/bat/svnversion.bat</Command>
+      <Command>python "$(ProjectDir)py\gitver.py" "$(ProjectDir)gitver.h"</Command>
     </PreBuildEvent>
     <PreBuildEvent>
-      <Message>svnversion.bat</Message>
+      <Message>gitver.py</Message>
     </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|Win32'">
@@ -231,10 +232,10 @@
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
     </Link>
     <PreBuildEvent>
-      <Command>call c:/bat/svnversion.bat</Command>
+      <Command>python "$(ProjectDir)py\gitver.py" "$(ProjectDir)gitver.h"</Command>
     </PreBuildEvent>
     <PreBuildEvent>
-      <Message>svnversion.bat</Message>
+      <Message>gitver.py</Message>
     </PreBuildEvent>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
@@ -265,10 +266,10 @@
       <LinkTimeCodeGeneration>Default</LinkTimeCodeGeneration>
     </Link>
     <PreBuildEvent>
-      <Command>call c:/bat/svnversion.bat</Command>
+      <Command>python "$(ProjectDir)py\gitver.py" "$(ProjectDir)gitver.h"</Command>
     </PreBuildEvent>
     <PreBuildEvent>
-      <Message>svnversion.bat</Message>
+      <Message>gitver.py</Message>
     </PreBuildEvent>
   </ItemDefinitionGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
