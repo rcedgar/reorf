@@ -54,6 +54,12 @@ byte TranslateCodon(byte b1, byte b2, byte b3)
 	return aa;
 	}
 
+const byte *GetActiveCodonIntToAACharUpper()
+	{
+	asserta(g_ActiveCodonIntToAACharUpper != 0);
+	return g_ActiveCodonIntToAACharUpper;
+	}
+
 byte TranslateCodon3(const char Codon[3])
 	{
 	byte b1 = byte(Codon[0]);

@@ -27,6 +27,11 @@ public:
 	vector<bool> m_OrfHasMets;
 	vector<bool> m_OrfEndless;
 
+// Amino acids of the current frame, codons 0 .. m_CodonCount-1.
+// Filled on first use after SetSeq/SetFrame.
+	mutable string m_AaCache;
+	mutable bool m_AaCacheValid = false;
+
 public:
 	void SetSeq(const byte *NtSeq, uint NtL, bool Circular);
 	void SetStr(const string &NtStr, bool Circular);
@@ -61,10 +66,14 @@ public:
 	void GetEndlessFrames2(int &PlusFrame, int &MinusFrame);
 	void GetLongestOrf(int &Frame, uint &OrfIndex);
 	void PrettyPrint(FILE *f) const;
+
+private:
+	void FillAaCache() const;
 	};
 
 byte TranslateCodon(byte c1, byte c2, byte c3);
 byte TranslateCodon3(const char Codon[3]);
+const byte *GetActiveCodonIntToAACharUpper();
 uint GetNCBICodeNr();
 void SetCode(uint NCBICodeNr);
 uint GetPhase(int Endless_Plus, int Endless_Minus);

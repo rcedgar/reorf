@@ -2,6 +2,20 @@
 #include "translator.h"
 #include "alpha.h"
 
+// Same as TranslateCodon, inlined, with the active code table passed in.
+static inline byte TranslateCodonFast(const byte *Table, byte b1, byte b2,
+  byte b3)
+	{
+	if (b1 == '-' && b2 == '-' && b3 == '-')
+		return '-';
+	uint i1 = g_CharToLetterNucleo[b1];
+	uint i2 = g_CharToLetterNucleo[b2];
+	uint i3 = g_CharToLetterNucleo[b3];
+	if (i1 == INVALID_LETTER || i2 == INVALID_LETTER || i3 == INVALID_LETTER)
+		return 'X';
+	return Table[i1*16 + i2*4 + i3];
+	}
+
 bool Translator::ValidFrame(int Frame) const
 	{
 	if (m_Circular && m_NtL%3 != 0)
@@ -20,6 +34,7 @@ void Translator::SetSeq(const byte *NtSeq, uint NtL, bool Circular)
 	m_NtSeq = NtSeq;
 	m_NtL = NtL;
 	m_Circular = Circular;
+	m_AaCacheValid = false;
 	SetFrame(1);
 	}
 
@@ -116,13 +131,71 @@ void Translator::GetCodonStr(uint AAPos, string &Codon) const
 	Codon += (char) GetNt(AAPos, 2);
 	}
 
+// Same result as TranslateCodon(GetNt(i,0), GetNt(i,1), GetNt(i,2)) for
+// every codon i of the current frame, computed in one pass.
+void Translator::FillAaCache() const
+	{
+	asserta(m_Frame != 0 && m_CodonCount != UINT_MAX);
+	const uint NtL = m_NtL;
+	const uint CodonCount = m_CodonCount;
+	const byte *Seq = m_NtSeq;
+	const byte *Table = GetActiveCodonIntToAACharUpper();
+	m_AaCache.resize(CodonCount);
+	char *Aa = (CodonCount == 0 ? 0 : &m_AaCache[0]);
+
+// Linear frames: check once that every codon lies inside the sequence
+// (GetNtPos asserts the same per base). Circular frames wrap.
+	if (!m_Circular && CodonCount > 0)
+		{
+		uint64 Span = 3*uint64(CodonCount);
+		if (m_Frame > 0)
+			asserta(uint64(m_FirstNtPos) + Span <= uint64(NtL));
+		else
+			asserta(uint64(m_FirstNtPos) + 1 >= Span && m_FirstNtPos < NtL);
+		}
+	uint Pos = m_FirstNtPos;
+	if (m_Frame > 0)
+		{
+		for (uint i = 0; i < CodonCount; ++i)
+			{
+			byte c[3];
+			for (uint k = 0; k < 3; ++k)
+				{
+				c[k] = Seq[Pos];
+				if (++Pos == NtL)
+					Pos = 0;
+				}
+			Aa[i] = (char) TranslateCodonFast(Table, c[0], c[1], c[2]);
+			}
+		}
+	else
+		{
+		for (uint i = 0; i < CodonCount; ++i)
+			{
+			byte c[3];
+			for (uint k = 0; k < 3; ++k)
+				{
+				c[k] = g_CharToCompChar[Seq[Pos]];
+				Pos = (Pos == 0 ? NtL - 1 : Pos - 1);
+				}
+			Aa[i] = (char) TranslateCodonFast(Table, c[0], c[1], c[2]);
+			}
+		}
+	m_AaCacheValid = true;
+	}
+
+// A circular frame repeats with period m_CodonCount codons: NtL/3 when
+// NtL%3 == 0, otherwise NtL (3 and NtL are coprime).
 byte Translator::GetAa(uint AAPos) const
 	{
-	byte b1 = GetNt(AAPos, 0);
-	byte b2 = GetNt(AAPos, 1);
-	byte b3 = GetNt(AAPos, 2);
-	byte aa = TranslateCodon(b1, b2, b3);
-	return aa;
+	if (!m_AaCacheValid)
+		FillAaCache();
+	if (AAPos >= m_CodonCount)
+		{
+		asserta(m_Circular && m_CodonCount > 0);
+		AAPos %= m_CodonCount;
+		}
+	return (byte) m_AaCache[AAPos];
 	}
 
 byte Translator::GetNt(uint AAPos, uint BaseNr) const
@@ -145,6 +218,7 @@ void Translator::SetFrame(int Frame, bool DoSetOrfs)
 	m_Frame = Frame;
 	m_FirstNtPos = CalcFirstNtPos(Frame);
 	m_CodonCount = CalcCodonCount(Frame);
+	m_AaCacheValid = false;
 	if (DoSetOrfs)
 		{
 		uint MinCodonCount = 30;
@@ -156,13 +230,10 @@ void Translator::SetFrame(int Frame, bool DoSetOrfs)
 
 void Translator::GetAaStr(string &AaStr) const
 	{
-	AaStr.clear();
 	asserta(m_Frame != 0 && m_CodonCount != UINT_MAX);
-	for (uint AAPos = 0; AAPos < m_CodonCount; ++AAPos)
-		{
-		char aa = GetAa(AAPos);
-		AaStr += aa;
-		}
+	if (!m_AaCacheValid)
+		FillAaCache();
+	AaStr = m_AaCache;
 	}
 
 void Translator::GetNtStr(string &NtStr) const
