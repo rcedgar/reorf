@@ -2038,7 +2038,7 @@ void Version(FILE *f)
 	"T"
 #endif
 	;
-	fprintf(f, PROGRAM_NAME " v%s.%s_%s%s", MY_VERSION, GIT_VERSION, GetPlatform(), Flags);
+	fprintf(f, PROGRAM_NAME " v%s.%s_%s%s", MY_VERSION, GetPlatform(), GIT_VERSION, Flags);
 	}
 
 void cmd_version()
