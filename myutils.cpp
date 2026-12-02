@@ -119,9 +119,9 @@ const char *GetPlatform()
 #ifdef _MSC_VER
 	return "win32";
 #elif defined(__APPLE__)
-	return "i86osx32";
+	return "osx32";
 #elif defined(__GNUC__)
-	return "i86linux32";
+	return "linux32";
 #else
 #error "Unknown compiler"
 #endif
@@ -130,9 +130,9 @@ const char *GetPlatform()
 #ifdef _MSC_VER
 	return "win64";
 #elif defined(__APPLE__)
-	return "i86osx64";
+	return "osx64";
 #elif defined(__GNUC__)
-	return "i86linux64";
+	return "linux64";
 #else
 #error "Unknown compiler"
 #endif
