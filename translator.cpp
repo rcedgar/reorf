@@ -518,7 +518,6 @@ void Translator::SetOrfs(uint MinCodonCount)
 		}
 
 	uint MetPos = UINT_MAX;
-	uint LastMetPos = UINT_MAX;
 	uint FirstStopPos = UINT_MAX;
 	const uint N = SIZE(PosVec);
 	for (uint i = 0; i < N; ++i)
@@ -529,7 +528,6 @@ void Translator::SetOrfs(uint MinCodonCount)
 			{
 			if (MetPos == UINT_MAX)
 				MetPos = Pos;
-			LastMetPos = Pos;
 			}
 		else
 			{
@@ -548,22 +546,23 @@ void Translator::SetOrfs(uint MinCodonCount)
 					}
 				}
 			MetPos = UINT_MAX;
-			LastMetPos = UINT_MAX;
 			}
 		}
 
 	if (m_Circular)
 		{
-	// Circular, special case at start/end of sequence
-		if (FirstStopPos != UINT_MAX && LastMetPos != UINT_MAX)
+	// Circular: an M after the last stop starts an ORF that wraps across
+	// the origin to the first stop. MetPos is the first such M, so the
+	// ORF is maximal.
+		if (FirstStopPos != UINT_MAX && MetPos != UINT_MAX)
 			{
 			EraseHeadOrf(*this, FirstStopPos, false);
 			uint AaLength_Start = FirstStopPos;
-			uint AaLength_End = m_CodonCount - LastMetPos;
+			uint AaLength_End = m_CodonCount - MetPos;
 			uint AaLength = AaLength_Start + AaLength_End;
 			if (AaLength >= MinCodonCount)
 				{
-				m_OrfAaStarts.push_back(LastMetPos);
+				m_OrfAaStarts.push_back(MetPos);
 				m_OrfAaLengths.push_back(AaLength);
 				m_OrfHasStops.push_back(true);
 				m_OrfHasMets.push_back(true);
