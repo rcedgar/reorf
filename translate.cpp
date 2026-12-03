@@ -78,7 +78,8 @@
 //                         8  include the terminal stop as *
 //                       USEARCH's usual value is 5 (1+4). On a circular
 //                       sequence an open tail is closed at the next stop
-//                       across the origin. A circular frame with no stop is
+//                       across the origin, replacing the ORF that would
+//                       end at that stop. A circular frame with no stop is
 //                       still one endless ORF; bit 1 starts that ORF at the
 //                       first codon. A linear frame with no stop is reported
 //                       only when bit 4 is set and a start is allowed.
@@ -153,7 +154,8 @@ void Usage()
 "                     4  linear ORF may end on the last codon\n"
 "                     8  include the terminal stop as *\n"
 "                   USEARCH's usual value is 5 (1+4). On a circular sequence\n"
-"                   an open tail is closed at the next stop across the origin.\n"
+"                   an open tail is closed at the next stop across the origin,\n"
+"                   replacing the ORF that would end at that stop.\n"
 "                   A circular frame with no stop is still one endless ORF;\n"
 "                   bit 1 starts that ORF at the first codon. A linear frame\n"
 "                   with no stop is reported only when bit 4 is set and a\n"

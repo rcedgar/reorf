@@ -138,7 +138,7 @@ A frame with one or more stops:
 - An ORF runs from the first M after the previous stop to the next stop. The first ORF in the frame runs from the first M to the following stop. M codons in between stay inside that ORF.
 - A stop with no M since the previous stop produces no ORF.
 - On a linear sequence, the tail after the last stop produces no ORF, whether or not that tail contains M.
-- On a circular sequence, one more ORF can cross the sequence ends when an M occurs after the last stop. That ORF starts at the last such M and runs up to the first stop. An earlier M in that same tail is left outside the ORF.
+- On a circular sequence, one more ORF can cross the sequence ends when an M occurs after the last stop. That ORF starts at the last such M and runs up to the first stop. An earlier M in that same tail is left outside the ORF. The ORF from the first M to the first stop is then not reported, because it is the end part of the crossing ORF.
 
 A frame with no stop:
 

@@ -138,7 +138,8 @@ How an ORF is defined
     On a circular sequence, one more ORF can cross the ends when an M
     occurs after the last stop. That ORF starts at the last such M and
     runs up to the first stop. An earlier M in that same tail is left
-    outside the ORF.
+    outside the ORF. The ORF from the first M to the first stop is then
+    not reported, because it is the end part of the crossing ORF.
 
   Frame with no stop:
     Linear: one ORF from the first M through the end of the frame.

@@ -284,6 +284,27 @@ void Translator::GetAaSubStr(uint AaStart, uint AaLength, string &AaStr) const
 		}
 	}
 
+// Circular frame: an ORF that ends at the first stop and starts in the
+// head of the sequence is the end part of the ORF that starts in the tail
+// and wraps across the origin to that stop. Call this when the wrapped ORF
+// exists. The head ORF, if any, is the first one pushed (it ends at the
+// first stop), so only index 0 is checked.
+static void EraseHeadOrf(Translator &T, uint FirstStop, bool IncludeStop)
+	{
+	if (T.m_OrfAaStarts.empty() || !T.m_OrfHasStops[0])
+		return;
+	uint End = T.m_OrfAaStarts[0] + T.m_OrfAaLengths[0];
+	if (IncludeStop)
+		--End;
+	if (End != FirstStop)
+		return;
+	T.m_OrfAaStarts.erase(T.m_OrfAaStarts.begin());
+	T.m_OrfAaLengths.erase(T.m_OrfAaLengths.begin());
+	T.m_OrfHasStops.erase(T.m_OrfHasStops.begin());
+	T.m_OrfHasMets.erase(T.m_OrfHasMets.begin());
+	T.m_OrfEndless.erase(T.m_OrfEndless.begin());
+	}
+
 static void PushOrf(Translator &T, uint Start, uint AaLength, bool HasStop,
   bool HasMet, bool Endless)
 	{
@@ -394,6 +415,7 @@ static void SetOrfsStyle(Translator &T, unsigned Style)
 		asserta(FirstStop != UINT_MAX);
 		if (Start < T.m_CodonCount)
 			{
+			EraseHeadOrf(T, FirstStop, IncludeStop);
 			uint AaLength = (T.m_CodonCount - Start) + FirstStop;
 			if (IncludeStop)
 				++AaLength;
@@ -535,6 +557,7 @@ void Translator::SetOrfs(uint MinCodonCount)
 	// Circular, special case at start/end of sequence
 		if (FirstStopPos != UINT_MAX && LastMetPos != UINT_MAX)
 			{
+			EraseHeadOrf(*this, FirstStopPos, false);
 			uint AaLength_Start = FirstStopPos;
 			uint AaLength_End = m_CodonCount - LastMetPos;
 			uint AaLength = AaLength_Start + AaLength_End;
