@@ -4,21 +4,24 @@
 the binary was built from, e.g.
 
 ```
-reorf v1.0.912de09_linux64          clean build
-reorf v1.0.912de09-dirty_linux64    built with uncommitted changes to tracked files
-reorf v1.0.nogit_linux64            built outside a git checkout / git not found
+reorf v1.0.912de09 2026-12-02 13:47          clean build
+reorf v1.0.912de09-dirty 2026-12-02 13:47    built with uncommitted changes to the source
+reorf v1.0.nogit                             built outside a git checkout / git not found
 ```
+
+The date and time are those of the last commit (committer date, in the time zone
+recorded in the commit), not of the build.
 
 ## How it works
 
 | File | Role |
 |------|------|
-| `py/gitver.py` | Runs `git describe --always --dirty --abbrev=7 --exclude=*` and writes `gitver.h` |
-| `gitver.h` | Generated, **not versioned** (listed in `.gitignore`). Contains `#define GIT_HASH "..."` |
-| `myutils.cpp` | `#include "gitver.h"` and `const char *GIT_VERSION = GIT_HASH;` |
-| `myutils.h` | `extern const char *GIT_VERSION;` |
-| `Makefile` | Target `gitver.h : FORCE` runs the script on every `make`; only `o/myutils.o` depends on it |
-| `reorf.vcxproj` | Pre-build event `python "$(ProjectDir)py\gitver.py" "$(ProjectDir)gitver.h"` in all configurations |
+| `py/gitver.py` | Gets the hash and date from `git log -1` and the dirty state from `git status`, and writes `src/gitver.h` |
+| `src/gitver.h` | Generated, **not versioned** (listed in `.gitignore`). Contains `#define GIT_HASH "..."` and `#define GIT_DATE " YYYY-MM-DD HH:MM"` |
+| `src/myutils.cpp` | `#include "gitver.h"` and `const char *GIT_VERSION = GIT_HASH GIT_DATE;` |
+| `src/myutils.h` | `extern const char *GIT_VERSION;` |
+| `Makefile` | Target `src/gitver.h : FORCE` runs the script on every `make`; only `build-linux/myutils.o` depends on it |
+| `src/reorf.vcxproj` | Pre-build event `python "$(ProjectDir)..\py\gitver.py" "$(ProjectDir)gitver.h"` in all configurations |
 
 Design points:
 
@@ -29,11 +32,10 @@ Design points:
   contents change, so its timestamp, and hence `myutils.o`, is updated only
   when the hash or dirty state changes. `gitver.h` is deliberately not in the
   Makefile's `HDRS` list, which would recompile every object.
-- **`--dirty`** considers tracked files only; untracked files do not make the
-  build dirty. `git describe` refreshes the index first, so a file whose
+- **`-dirty`** considers only tracked files that affect the binary: `src/` and
+  `Makefile`. Changes to docs or scripts and untracked files do not make the
+  build dirty. `git status` refreshes the index first, so a file whose
   timestamp changed but whose content did not is not reported as dirty.
-- **`--exclude=*`** ignores tags so the output is always the bare short hash,
-  even if tags are added later.
 - **Fallback.** If git is missing or the source is not a git checkout (e.g. a
   tarball), the version is `nogit` and the build still succeeds.
 - The dirty flag reflects the working tree *at build time*. Committing
@@ -41,7 +43,7 @@ Design points:
   hash.
 
 Requirements: `python3` on Linux/macOS, `python` on the Windows PATH for
-Visual Studio builds, and git >= 2.13 (for `--exclude`).
+Visual Studio builds, and git.
 
 ## Harmonizing git between Windows, Linux and WSL
 
@@ -57,7 +59,7 @@ Run on each side and compare:
 
 ```bash
 git status --short
-git describe --always --dirty --exclude='*'
+git status --porcelain --untracked-files=no -- src Makefile
 git diff --summary          # "mode change 100755 => 100644" = file-mode problem
 git diff --stat             # files listed with 0 insertions/deletions = mode or EOL problem
 git ls-files --eol          # i/ = line endings in repo, w/ = in working tree
@@ -152,8 +154,7 @@ files whose stored line endings change.
 Windows git and WSL git record different stat information (inode, timestamps)
 in `.git/index`. After switching sides, the first git command refreshes the
 index, which can be slow on a large tree but is harmless. It does not cause
-false dirtiness: `git status` and `git describe --dirty` both refresh before
-comparing.
+false dirtiness: `git status` refreshes before comparing.
 
 ### Checklist for a new clone shared by Windows and WSL
 
@@ -165,5 +166,4 @@ git.exe status --short       # from WSL: Windows git view, should be empty
 git status --short           # WSL git view, should be empty
 ```
 
-Both `git describe --always --dirty --exclude='*'` commands (Windows and WSL)
-should print the same hash with no `-dirty`.
+If both are empty, Windows and WSL builds show the same hash with no `-dirty`.

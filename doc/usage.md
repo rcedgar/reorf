@@ -5,7 +5,7 @@ reorf -command value [options]
 reorf -version
 ```
 
-The program name is `reorf`. After a default build the binary is `o/reorf`.
+The program name is `reorf`. After a default build the binary is `bin/reorf`.
 
 One command is required. A second command is an error. `-version` and `--version` print the version and exit; they take no value.
 

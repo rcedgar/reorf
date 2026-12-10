@@ -11,85 +11,85 @@ ifeq ($(UNAME_S),Linux)
 endif
 
 HDRS = \
-  alpha.h \
-  bipal.h \
-  cmds.h \
-  countsort.h \
-  fastaseqsource.h \
-  fastq.h \
-  fastqseqsource.h \
-  fileseqsource.h \
-  filetype.h \
-  gobuff.h \
-  linereader.h \
-  lockobj.h \
-  lockobjs.h \
-  myopts.h \
-  myutils.h \
-  obj.h \
-  objmgr.h \
-  objtype.h \
-  objtypes.h \
-  omplock.h \
-  seqdb.h \
-  seqinfo.h \
-  seqsource.h \
-  sort.h \
-  translator.h \
-  xlat.h \
+  src/alpha.h \
+  src/bipal.h \
+  src/cmds.h \
+  src/countsort.h \
+  src/fastaseqsource.h \
+  src/fastq.h \
+  src/fastqseqsource.h \
+  src/fileseqsource.h \
+  src/filetype.h \
+  src/gobuff.h \
+  src/linereader.h \
+  src/lockobj.h \
+  src/lockobjs.h \
+  src/myopts.h \
+  src/myutils.h \
+  src/obj.h \
+  src/objmgr.h \
+  src/objtype.h \
+  src/objtypes.h \
+  src/omplock.h \
+  src/seqdb.h \
+  src/seqinfo.h \
+  src/seqsource.h \
+  src/sort.h \
+  src/translator.h \
+  src/xlat.h \
 
 OBJS = \
-  o/alpha.o \
-  o/bicodons.o \
-  o/bipal.o \
-  o/dsdn.o \
-  o/endlessprob.o \
-  o/evolve_neutral.o \
-  o/fastaseqsource.o \
-  o/fastq.o \
-  o/fastqseqsource.o \
-  o/fileseqsource.o \
-  o/filetype.o \
-  o/freq3.o \
-  o/freq3afa.o \
-  o/getorfs_serratus.o \
-  o/kmer.o \
-  o/mutable.o \
-  o/phasim.o \
-  o/rotate_motif.o \
-  o/translate.o \
-  o/codes.o \
-  o/compos.o \
-  o/linereader.o \
-  o/lockobj.o \
-  o/objmgr.o \
-  o/reorf_main.o \
-  o/myutils.o \
-  o/seqdb.o \
-  o/seqdbfromfasta.o \
-  o/seqinfo.o \
-  o/seqsource.o \
-  o/translatede.o \
-  o/translator.o \
-  o/wobblemers.o \
-  o/wobblesim.o \
+  build-linux/alpha.o \
+  build-linux/bicodons.o \
+  build-linux/bipal.o \
+  build-linux/dsdn.o \
+  build-linux/endlessprob.o \
+  build-linux/evolve_neutral.o \
+  build-linux/fastaseqsource.o \
+  build-linux/fastq.o \
+  build-linux/fastqseqsource.o \
+  build-linux/fileseqsource.o \
+  build-linux/filetype.o \
+  build-linux/freq3.o \
+  build-linux/freq3afa.o \
+  build-linux/getorfs_serratus.o \
+  build-linux/kmer.o \
+  build-linux/mutable.o \
+  build-linux/phasim.o \
+  build-linux/rotate_motif.o \
+  build-linux/translate.o \
+  build-linux/codes.o \
+  build-linux/compos.o \
+  build-linux/linereader.o \
+  build-linux/lockobj.o \
+  build-linux/objmgr.o \
+  build-linux/reorf_main.o \
+  build-linux/myutils.o \
+  build-linux/seqdb.o \
+  build-linux/seqdbfromfasta.o \
+  build-linux/seqinfo.o \
+  build-linux/seqsource.o \
+  build-linux/translatede.o \
+  build-linux/translator.o \
+  build-linux/wobblemers.o \
+  build-linux/wobblesim.o \
 
 .PHONY: clean FORCE
 
-o/reorf : o/ $(OBJS)
+bin/reorf : $(OBJS) | bin/
 	$(CXX) $(LDFLAGS) $(OBJS) -o $@
-	strip -d o/reorf
+	strip -d $@
 
-o/ :
-	mkdir -p o/
+bin/ build-linux/ :
+	mkdir -p $@
 
-gitver.h : FORCE
-	python3 py/gitver.py gitver.h
+src/gitver.h : FORCE
+	python3 py/gitver.py src/gitver.h
 
-o/myutils.o : gitver.h
+build-linux/myutils.o : src/gitver.h
 
-o/%.o : %.cpp $(HDRS)
+build-linux/%.o : src/%.cpp $(HDRS) | build-linux/
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c -o $@ $<
 
 clean:
-	-rm -rf o/ gitver.h
+	-rm -rf build-linux/ bin/ src/gitver.h

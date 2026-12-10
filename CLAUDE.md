@@ -8,7 +8,7 @@ New / edited code should be portable to Linux and Windows now, and to macOS late
 
 ## Testing
 
-Run all tests under WSL, build portable Linux binary in o/reorf, ISA AVX2 (not later).
+Run all tests under WSL, build portable Linux binary in bin/reorf, ISA AVX2 (not later).
 
 ## Permissions
 

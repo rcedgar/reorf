@@ -66,7 +66,7 @@ uint64 g_FreeTotal;
 #endif
 
 #include "gitver.h"
-const char *GIT_VERSION = GIT_HASH;
+const char *GIT_VERSION = GIT_HASH GIT_DATE;
 
 static const double LOG2 = log(2.0);
 static const double LOG10 = log(10.0);
@@ -2032,13 +2032,13 @@ void Version(FILE *f)
 		return;
 	const char *Flags = ""
 #if	DEBUG
-	"D"
+	" D"
 #endif
 #if TIMING
-	"T"
+	" T"
 #endif
 	;
-	fprintf(f, PROGRAM_NAME " v%s.%s_%s%s", MY_VERSION, GetPlatform(), GIT_VERSION, Flags);
+	fprintf(f, PROGRAM_NAME " v%s.%s%s", MY_VERSION, GIT_VERSION, Flags);
 	}
 
 void cmd_version()

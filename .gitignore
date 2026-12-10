@@ -6,7 +6,8 @@
 tmp/
 
 # RCE added
-o/
+build-linux/
+bin/
 gitver.h
 [Ll]inux/
 Darwin/
