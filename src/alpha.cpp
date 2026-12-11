@@ -3121,7 +3121,7 @@ unsigned char g_CharToCompChar[256] =
 	'y',          // [114] r -> y
 	's',          // [115] s -> s
 	'a',          // [116] t -> a
-	'?',          // [117] u invalid nt
+	'a',          // [117] u -> a
 	'b',          // [118] v -> b
 	'w',          // [119] w -> w
 	'x',          // [120] x -> x
@@ -3641,7 +3641,7 @@ unsigned char g_CharToCompLetter[256] =
 	INVALID_LETTER, // [114] r -> y
 	INVALID_LETTER, // [115] s -> s
 	0,              // [116] t -> a
-	INVALID_LETTER, // [117]
+	0,              // [117] u -> a
 	INVALID_LETTER, // [118] v -> b
 	INVALID_LETTER, // [119] w -> w
 	INVALID_LETTER, // [120] x -> x

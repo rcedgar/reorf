@@ -105,7 +105,7 @@ Both commands find ORFs and write the same files. The default topology differs s
 
 | Option | Default | Effect |
 | --- | --- | --- |
-| `-output` file | none | Amino-acid ORF FASTA. The terminal stop is omitted. |
+| `-output` file | none | Amino-acid ORF FASTA. The terminal stop is omitted unless `-orfstyle` includes 8. |
 | `-ntout` file | none | Nucleotide ORF FASTA, same records and labels as `-output`. |
 | `-fevout` file | none | Serratus TSV: input label, tab, `maxorf=...`. |
 | `-alnout` file | none | Forward nucleotide row, then one row per reported ORF. |
@@ -116,6 +116,7 @@ Both commands find ORFs and write the same files. The default topology differs s
 | `-longest_orf_per_strand` | off | Report the longest plus-strand ORF and the longest minus-strand ORF in every output file. |
 | `-mincodons` N | 30 | Minimum ORF length in codons. |
 | `-maxorfnpct` P | 25 | Discard an ORF if more than P% of its nucleotides are N. |
+| `-orfstyle` N | off | Sum of bits, see below. Leaving it out is not the same as 5 or any other value. |
 | `-sep` text | one space | Separator between label fields. |
 | `-circular` | off | Force circular topology. |
 | `-linear` | off | Force linear topology. |
@@ -169,6 +170,21 @@ ORF label:
 
 `start` and `end` are 1-based nucleotide coordinates. `len` is the input nucleotide length. `C` is the NCBI code number. `Ce` is a circular endless ORF whose nucleotide length is divisible by 3. `Co` is a circular endless ORF whose nucleotide length is not divisible by 3. `m` is an endless ORF with no M codon. Start, stop, and wrap rules are in "How an ORF is defined" above.
 
+`start` is the first base of the first codon and `end` is the last base of the last codon, both as plus-strand positions in 1..len. On a minus frame `start` > `end`, for example `40-11/45(-3)`. On a circular sequence an ORF that crosses the origin wraps, for example `31-15/45(+1)`. An endless ORF ends at the base before its start.
+
+#### `-orfstyle`
+
+| Bit | Effect |
+| --- | --- |
+| 1 | An ORF may start at the first codon of the frame. |
+| 2 | An ORF may start on the codon after a stop. |
+| 4 | A linear ORF may end on the last codon of the frame. |
+| 8 | The terminal stop is part of the ORF. It is written as `*` and counts toward `-mincodons` and `-maxorfnpct`. |
+
+USEARCH's usual value is 5 (1+4). An ORF can always start at M, and it starts at the earliest allowed codon. The value must be in the range 0 to 15. A circular frame with no stop is one endless ORF for any value; bit 1 starts it at the first codon. A linear frame with no stop is reported only if bit 4 is set and a start is allowed.
+
+Exact rules for every case are in [orf_spec.md](orf_spec.md).
+
 ### `-translate`
 
 ```
@@ -188,7 +204,9 @@ Writes one amino-acid record per selected frame. The label is the input label, a
 | `-fasta_cols` N | 80 | FASTA line length. `0` writes one line. |
 | `-threads` N | one per core, at most 10 | Worker threads. Output is the same for any thread count. |
 
-`-single_endless` and `-double_endless` together is an error. `-mincodons` does not change this command.
+`-single_endless` and `-double_endless` together is an error. `-linear`, `-plus_only`, `-minus_only`, `-mincodons` and `-ntout` are not used by this command and give a warning.
+
+A codon with a letter other than A, C, G, T or U is translated as `X`, even if it is unambiguous such as GGN. In codes 27, 28 and 31 some codons can be a stop or an amino acid; they are always translated as `*`.
 
 ### `-rotate_motif`
 

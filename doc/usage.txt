@@ -82,7 +82,8 @@ Commands:
   -linear is set.
 
   -output file       Amino-acid ORF FASTA (default none).
-                     The terminal stop is omitted.
+                     The terminal stop is omitted unless
+                     -orfstyle includes 8.
   -ntout file        Nucleotide ORF FASTA (default none).
                      Same records and labels as -output.
   -fevout file       TSV: label, tab, maxorf=... (default none).
@@ -98,6 +99,13 @@ Commands:
   -mincodons N       Minimum ORF length in codons (default 30).
   -maxorfnpct P      Discard an ORF if more than P% of its nucleotides
                      are N (default 25).
+  -orfstyle N        Sum of bits. Leaving it out is not the same as 5 or
+                     any other value.
+                       1  ORF may start at the first codon
+                       2  ORF may start on the codon after a stop
+                       4  linear ORF may end on the last codon
+                       8  the stop is part of the ORF, written as *
+                     USEARCH's usual value is 5 (1+4).
   -sep text          Label-field separator (default one space).
   -circular          Force circular topology (default off).
   -linear            Force linear topology (default off).
@@ -191,12 +199,16 @@ How an ORF is defined
 
   ORF label:
     input sep orfN sep codeC sep start-end/len(+frame)[Ce|Co][m]
-  start and end are 1-based nucleotide coordinates. len is the input
-  nucleotide length. C is the NCBI code number.
+  start is the first base of the first codon, end is the last base of
+  the last codon. Both are plus-strand positions in 1..len. On a minus
+  frame start > end: 40-11/45(-3). A circular ORF that crosses the
+  origin wraps: 31-15/45(+1). len is the input nucleotide length.
+  C is the NCBI code number.
   Ce  circular endless, length divisible by 3
   Co  circular endless, length not divisible by 3
   m   endless ORF with no M codon
   See "How an ORF is defined" for start, stop, and wrap rules.
+  Exact rules for every case, with -orfstyle: doc/orf_spec.md.
 
 -translate file
   One amino-acid record per selected frame. The label is the input
@@ -214,7 +226,10 @@ How an ORF is defined
   -threads N         Worker threads (default one per core, at most
                      10). Output is the same for any thread count.
 
-  Both endless flags together is an error. -mincodons has no effect.
+  Both endless flags together is an error. -linear, -plus_only,
+  -minus_only, -mincodons and -ntout are not used (warning).
+  A codon with a letter other than A, C, G, T, U is X, even GGN.
+  Codes 27, 28, 31: codons that can be a stop or an amino acid are *.
 
 -rotate_motif file
   Sequences are circular. The best motif match is rotated to the

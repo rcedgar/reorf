@@ -12,7 +12,7 @@ Run all tests under WSL, build portable Linux binary in bin/reorf, ISA AVX2 (not
 
 ## Permissions
 
-You (Claude) have permission to add, commit and push to the default branch.
+You (Claude) have permission to add, commit and push to the default branch. Do not commit without asking.
 
 ## Directories
 
@@ -23,3 +23,9 @@ Bash scripts in bash/, extension .bash.
 Python script in py/, extension .py.
 
 Write scripts assuming current directory is bash/, so repo paths are ../DIRNAME.
+
+## Running processes
+
+You may not use more than half the cores on this server unless prompted.
+Before launching many processes or a process with many threads, check the current load
+on the server and ask if the load is >50%.

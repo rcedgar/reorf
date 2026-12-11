@@ -46,12 +46,13 @@ bool FASTASeqSource::GetNextLo(SeqInfo *SI)
 
 		const char *Line = m_LineBuff.Data;
 		unsigned n = m_LineBuff.Size;
-		if (n == 0)
+		while (n == 0)
 			{
 			bool Ok = ReadLine();
 			if (!Ok)
 				return false;
-			asserta(n > 0);
+			Line = m_LineBuff.Data;
+			n = m_LineBuff.Size;
 			}
 		if (Line[0] != '>')
 			Die("Bad FASTA file %s, expected '>' in line %u",
@@ -109,6 +110,9 @@ bool FASTASeqSource::GetNextLo(SeqInfo *SI)
 			{
 			Warning("Empty sequence at line %u in FASTA file %s, label >%s",
 			  GetLineNr(), GetFileNameC(), SI->m_Label);
+		// At end of file m_LineBuff still has the header just processed.
+			if (m_LR.m_EOF)
+				return false;
 			continue;
 			}
 		}

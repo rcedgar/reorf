@@ -1,13 +1,11 @@
 #include <condition_variable>
 #include <deque>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <thread>
 #include "myutils.h"
 #include "alpha.h"
-#include "fastaseqsource.h"
-#include "objmgr.h"
-#include "seqinfo.h"
 #include "translator.h"
 
 // -getorfs and -getorfs_serratus
@@ -103,10 +101,16 @@
 // Ce = circular endless, length divisible by 3
 // Co = circular endless, length not divisible by 3
 // m  = endless ORF with no methionine
+// start is the first base of the first codon, end is the last base of the last
+// codon, both 1-based on the plus strand. Minus frames have start > end. ORFs
+// that cross the origin of a circular sequence wrap.
+// Exact rules are in doc/orf_spec.md, tests in py/test_orfs.py.
 
 void GetFevStr(const byte *Q, uint QL, bool Circular, const vector<int> &Frames,
   uint MinCodonCount, double MaxOrfNPct, bool PlusOnly, bool MinusOnly,
   string &Str);
+
+double GetOrfPct(uint AaLength, uint NtL);
 
 void Usage()
 	{
@@ -177,6 +181,8 @@ void Usage()
 "  Ce  circular endless, length divisible by 3\n"
 "  Co  circular endless, length not divisible by 3\n"
 "  m   endless ORF with no methionine\n"
+"  start-end are 1-based plus-strand positions. Minus frames have start > end.\n"
+"  ORFs that cross the origin of a circular sequence wrap.\n"
 "\n");
 	}
 
@@ -185,8 +191,14 @@ void GetFrames(vector<int> &Frames)
 	Frames.clear();
 	if (optset_frame)
 		{
-		int Frame = atoi(opt(frame).c_str());
-		Frames.push_back(Frame);
+		const string &s = opt(frame);
+		const uint n = SIZE(s);
+		bool HasSign = (n > 0 && (s[0] == '+' || s[0] == '-'));
+		const char c = (n > 0 ? s[n-1] : 0);
+		if (n != (HasSign ? 2u : 1u) || c < '1' || c > '3')
+			Die("Invalid -frame '%s', must be +1, +2, +3, -1, -2 or -3", s.c_str());
+		int Frame = c - '0';
+		Frames.push_back(s[0] == '-' ? -Frame : Frame);
 		}
 	else
 		{
@@ -268,11 +280,11 @@ static void AppendFrameOrfs(const Translator &T, const string &Label,
 
 		if (EndlessOnly && !Endless)
 			continue;
-		if (T.GetNPct(AaStart, AaLength) > MaxOrfNPct)
+		if (T.NPctExceeds(AaStart, AaLength, MaxOrfNPct))
 			continue;
 
 		uint NtStart = T.GetNtPos(AaStart, 0);
-		uint NtEnd = NtStart + 3*AaLength - 1;
+		uint NtEnd = T.GetNtPos(AaStart + AaLength - 1, 2);
 
 		++OrfIndex;
 		OrfHit Hit;
@@ -411,12 +423,14 @@ static void AlnoutToStr(string &Str, const char *Nt, uint NtL,
 ///////////////////////////////////////////////////////////////////////////
 // Multi-threaded pipeline.
 //
-// A reader thread parses the FASTA file into batches of sequences. OpenMP
-// threads (-threads) process the sequences of a batch in parallel, each
-// appending its output to per-sequence strings. A writer thread writes the
-// strings in input order, so output is identical for any thread count.
-// A fixed pool of batches limits memory and makes the reader wait when
+// A reader thread cuts the FASTA file into chunks of whole records without
+// parsing them. Worker threads (-threads) each take a chunk, parse it, process
+// its sequences and append the output to strings in the chunk. A writer thread
+// writes the chunks in input order, so output is identical for any thread
+// count. A fixed pool of chunks limits memory and makes the reader wait when
 // processing or writing falls behind.
+//
+// Sequence letters, gaps and labels are treated as in FASTASeqSource.
 ///////////////////////////////////////////////////////////////////////////
 
 struct PipeSeq
@@ -425,7 +439,7 @@ struct PipeSeq
 	string Seq;
 	};
 
-// One string per output file per sequence.
+// One string per output file.
 static const uint PIPE_OUTS = 4;
 
 struct PipeOut
@@ -433,149 +447,282 @@ struct PipeOut
 	string Str[PIPE_OUTS];
 	};
 
-struct PipeBatch
+struct PipeChunk
 	{
-	vector<PipeSeq> Seqs;
-	vector<PipeOut> Outs;
-	uint Count = 0;
+	uint64 Index = 0;
 	uint64 FilePos = 0;
+	string Text;
+	PipeOut Out;
+	uint SeqCount = 0;
+	uint64 LineCount = 0;
+// Empty sequences: line number within the chunk, label.
+	vector<pair<uint64, string> > Empties;
 	};
 
 // Blocking FIFO. A null pointer marks end of input.
-class BatchQueue
+class ChunkQueue
 	{
 	mutex m_Lock;
 	condition_variable m_CV;
-	deque<PipeBatch *> m_Q;
+	deque<PipeChunk *> m_Q;
 
 public:
-	void Push(PipeBatch *B)
+	void Push(PipeChunk *C)
 		{
 			{
 			lock_guard<mutex> Guard(m_Lock);
-			m_Q.push_back(B);
+			m_Q.push_back(C);
 			}
 		m_CV.notify_one();
 		}
 
-	PipeBatch *Pop()
+	PipeChunk *Pop()
 		{
 		unique_lock<mutex> Guard(m_Lock);
 		m_CV.wait(Guard, [this] { return !m_Q.empty(); });
-		PipeBatch *B = m_Q.front();
+		PipeChunk *C = m_Q.front();
 		m_Q.pop_front();
-		return B;
+		return C;
 		}
 	};
 
 typedef function<void(const PipeSeq &, Translator &, PipeOut &)> PipeFn;
 
+// Cuts a file into pieces that end just before a '>' at the start of a line.
+class ChunkReader
+	{
+	FILE *m_f = 0;
+	string m_Carry;
+	bool m_EOF = false;
+
+public:
+	ChunkReader(FILE *f) : m_f(f) {}
+
+// Returns false at end of file.
+	bool Read(string &Text)
+		{
+		const uint32 BLOCK = 256*1024;
+		Text.swap(m_Carry);
+		m_Carry.clear();
+		size_t Searched = 0;
+		while (!m_EOF)
+			{
+			size_t n = Text.size();
+			Text.resize(n + BLOCK);
+			uint32 Bytes = ReadStdioFile_NoFail(m_f, &Text[n], BLOCK);
+			Text.resize(n + Bytes);
+			if (Bytes == 0)
+				{
+				m_EOF = true;
+				break;
+				}
+		// Last record start in the new text, but not at the start of the chunk.
+			size_t Pos = Text.size();
+			while (Pos > Searched + 1)
+				{
+				--Pos;
+				if (Text[Pos] == '>' && Text[Pos-1] == '\n')
+					{
+					m_Carry.assign(Text, Pos, string::npos);
+					Text.resize(Pos);
+					return true;
+					}
+				}
+		// The last byte can be a newline followed by '>' in the next block.
+			Searched = Text.size() - 1;
+			}
+		return !Text.empty();
+		}
+	};
+
+// Parse the records of one chunk and call Fn for each non-empty sequence.
+static void ProcessChunk(PipeChunk &C, const string &FileName,
+  const bool *KeepChar, bool TruncLabels, const PipeFn &Fn, Translator &T,
+  PipeSeq &S)
+	{
+	for (uint k = 0; k < PIPE_OUTS; ++k)
+		C.Out.Str[k].clear();
+	C.Empties.clear();
+	C.SeqCount = 0;
+	C.LineCount = 0;
+
+	bool InRecord = false;
+	uint64 HeaderLine = 0;
+	size_t SeqLength = 0;
+
+	auto EndRecord = [&]()
+		{
+		if (!InRecord)
+			return;
+		S.Seq.resize(SeqLength);
+		if (SeqLength == 0)
+			C.Empties.push_back(make_pair(HeaderLine, S.Label));
+		else
+			{
+			++C.SeqCount;
+			Fn(S, T, C.Out);
+			}
+		};
+
+	const char *Ptr = C.Text.data();
+	const char *End = Ptr + C.Text.size();
+	while (Ptr < End)
+		{
+		const char *Line = Ptr;
+		const char *Eol = (const char *) memchr(Line, '\n', size_t(End - Line));
+		if (Eol == 0)
+			Eol = End;
+		Ptr = Eol + 1;
+		++C.LineCount;
+		while (Line < Eol && *Line == '\r')
+			++Line;
+		if (Line == Eol)
+			continue;
+
+		if (*Line == '>')
+			{
+			EndRecord();
+			InRecord = true;
+			HeaderLine = C.LineCount;
+			SeqLength = 0;
+			S.Label.clear();
+			for (const char *p = Line + 1; p < Eol; ++p)
+				{
+				if (*p == '\r')
+					continue;
+				if (TruncLabels && isspace((byte) *p))
+					break;
+				S.Label += *p;
+				}
+			continue;
+			}
+
+	// Only the first chunk can start without a header.
+		if (!InRecord)
+			Die("Bad FASTA file %s, expected '>' in line %u",
+			  FileName.c_str(), uint(C.LineCount));
+
+		const size_t MaxLength = SeqLength + size_t(Eol - Line);
+		if (MaxLength > S.Seq.size())
+			S.Seq.resize(max(MaxLength, 2*S.Seq.size()));
+		char *Seq = &S.Seq[0];
+		for (const char *p = Line; p < Eol; ++p)
+			{
+			Seq[SeqLength] = *p;
+			SeqLength += (KeepChar[(byte) *p] ? 1 : 0);
+			}
+		}
+	EndRecord();
+	}
+
 static void RunPipeline(const string &InputFileName,
   FILE *Files[PIPE_OUTS], const PipeFn &Fn)
 	{
 	const uint ThreadCount = GetRequestedThreadCount();
-	const uint BATCH_POOL = 2*ThreadCount + 4;
-	const uint MAX_BATCH_SEQS = 1024;
-	const uint64 MAX_BATCH_BYTES = 1024*1024;
+	const uint CHUNK_POOL = 2*ThreadCount + 4;
+	const bool TruncLabels = opt(trunclabels);
+	const bool KeepGaps = opt(keepgaps);
 
-	FASTASeqSource SS;
-	SS.Open(InputFileName);
-	const uint64 FileSize = GetStdioFileSize64(SS.m_LR.m_f);
-	SeqInfo *SI = ObjMgr::GetSeqInfo();
+	bool KeepChar[256];
+	for (uint i = 0; i < 256; ++i)
+		KeepChar[i] = (isalpha(int(i)) != 0) ||
+		  (KeepGaps && (i == '-' || i == '.'));
 
-	vector<PipeBatch> Batches(BATCH_POOL);
-	BatchQueue FreeQ;
-	BatchQueue FullQ;
-	BatchQueue DoneQ;
-	for (uint i = 0; i < BATCH_POOL; ++i)
-		FreeQ.Push(&Batches[i]);
+	FILE *fIn = OpenStdioFile(InputFileName);
+	const uint64 FileSize = GetStdioFileSize64(fIn);
+
+	vector<PipeChunk> Chunks(CHUNK_POOL);
+	ChunkQueue FreeQ;
+	ChunkQueue FullQ;
+	ChunkQueue DoneQ;
+	for (uint i = 0; i < CHUNK_POOL; ++i)
+		FreeQ.Push(&Chunks[i]);
 
 	ProgressStep(0, 1000, "Processing");
 
 	thread Reader([&]()
 		{
-		for (;;)
+		ChunkReader CR(fIn);
+		for (uint64 Index = 0; ; ++Index)
 			{
-			PipeBatch *B = FreeQ.Pop();
-			B->Count = 0;
-			uint64 Bytes = 0;
-			while (B->Count < MAX_BATCH_SEQS && Bytes < MAX_BATCH_BYTES)
-				{
-				if (!SS.GetNext(SI))
-					break;
-				if (B->Count == SIZE(B->Seqs))
-					B->Seqs.resize(B->Count + 1);
-				PipeSeq &S = B->Seqs[B->Count++];
-				S.Label.assign(SI->m_Label);
-				S.Seq.assign((const char *) SI->m_Seq, SI->m_L);
-				Bytes += SI->m_L;
-				}
-			if (B->Count == 0)
-				{
-				FreeQ.Push(B);
-				FullQ.Push(0);
-				return;
-				}
-			B->FilePos = GetStdioFilePos64(SS.m_LR.m_f);
-			FullQ.Push(B);
+			PipeChunk *C = FreeQ.Pop();
+			if (!CR.Read(C->Text))
+				break;
+			C->Index = Index;
+			C->FilePos = GetStdioFilePos64(fIn);
+			FullQ.Push(C);
 			}
+		for (uint i = 0; i < ThreadCount; ++i)
+			FullQ.Push(0);
 		});
 
 	thread Writer([&]()
 		{
 		uint64 SeqCount = 0;
+		uint64 LineCount = 0;
+		uint64 NextIndex = 0;
+		map<uint64, PipeChunk *> Waiting;
 		for (;;)
 			{
-			PipeBatch *B = DoneQ.Pop();
-			if (B == 0)
+			PipeChunk *C = DoneQ.Pop();
+			if (C == 0)
+				break;
+			Waiting[C->Index] = C;
+			while (!Waiting.empty() && Waiting.begin()->first == NextIndex)
 				{
-				ProgressStep(999, 1000, "Processing (%s seqs)",
-				  Int64ToStr(SeqCount));
-				return;
-				}
-			for (uint i = 0; i < B->Count; ++i)
+				C = Waiting.begin()->second;
+				Waiting.erase(Waiting.begin());
+				++NextIndex;
 				for (uint k = 0; k < PIPE_OUTS; ++k)
 					{
-					const string &s = B->Outs[i].Str[k];
+					const string &s = C->Out.Str[k];
 					if (Files[k] != 0 && !s.empty())
 						WriteStdioFile64(Files[k], s.data(), s.size());
 					}
-			SeqCount += B->Count;
-			uint Mills = 1;
-			if (FileSize > 0)
-				Mills = uint((1000.0*B->FilePos)/double(FileSize));
-			if (Mills == 0)
-				Mills = 1;
-			if (Mills >= 999)
-				Mills = 998;
-			ProgressStep(Mills, 1000, "Processing (%s seqs)",
-			  Int64ToStr(SeqCount));
-			FreeQ.Push(B);
+				for (uint i = 0; i < SIZE(C->Empties); ++i)
+					Warning("Empty sequence at line %s in FASTA file %s, label >%s",
+					  to_string(LineCount + C->Empties[i].first).c_str(),
+					  InputFileName.c_str(), C->Empties[i].second.c_str());
+				SeqCount += C->SeqCount;
+				LineCount += C->LineCount;
+				uint Mills = 1;
+				if (FileSize > 0)
+					Mills = uint((1000.0*C->FilePos)/double(FileSize));
+				if (Mills == 0)
+					Mills = 1;
+				if (Mills >= 999)
+					Mills = 998;
+				ProgressStep(Mills, 1000, "Processing (%s seqs)",
+				  Int64ToStr(SeqCount));
+				FreeQ.Push(C);
+				}
 			}
+		asserta(Waiting.empty());
+		ProgressStep(999, 1000, "Processing (%s seqs)", Int64ToStr(SeqCount));
 		});
 
-	vector<Translator> Ts(ThreadCount);
-	for (;;)
+	auto Work = [&]()
 		{
-		PipeBatch *B = FullQ.Pop();
-		if (B == 0)
-			break;
-		if (SIZE(B->Outs) < B->Count)
-			B->Outs.resize(B->Count);
-		const int n = int(B->Count);
-#pragma omp parallel for schedule(dynamic, 4) num_threads(ThreadCount)
-		for (int i = 0; i < n; ++i)
+		Translator T;
+		PipeSeq S;
+		for (;;)
 			{
-			PipeOut &O = B->Outs[i];
-			for (uint k = 0; k < PIPE_OUTS; ++k)
-				O.Str[k].clear();
-			Fn(B->Seqs[i], Ts[omp_get_thread_num()], O);
+			PipeChunk *C = FullQ.Pop();
+			if (C == 0)
+				return;
+			ProcessChunk(*C, InputFileName, KeepChar, TruncLabels, Fn, T, S);
+			DoneQ.Push(C);
 			}
-		DoneQ.Push(B);
-		}
+		};
+	vector<thread> Workers;
+	for (uint i = 0; i < ThreadCount; ++i)
+		Workers.push_back(thread(Work));
+	for (uint i = 0; i < ThreadCount; ++i)
+		Workers[i].join();
 	DoneQ.Push(0);
 	Reader.join();
 	Writer.join();
+	CloseStdioFile(fIn);
 	}
 
 static bool KeepEndless(Translator &T, bool SingleEndless, bool DoubleEndless)
@@ -601,13 +748,11 @@ void RunTranslate(const string &InputFileName)
 	if (optset_aaout)
 		Die("Use -output for aa seqs");
 
-	FILE *fOut = CreateStdioFile(OutputFileName);
-	FILE *fNtOut = CreateStdioFile(opt(ntout));
-
 	bool Circular = opt(circular);
 	bool SingleEndless = opt(single_endless);
 	bool DoubleEndless = opt(double_endless);
-	asserta(!(SingleEndless && DoubleEndless));
+	if (SingleEndless && DoubleEndless)
+		Die("-single_endless and -double_endless are incompatible");
 	if (SingleEndless || DoubleEndless)
 		Circular = true;
 	const uint RowLen = opt(fasta_cols);
@@ -615,6 +760,7 @@ void RunTranslate(const string &InputFileName)
 	vector<int> Frames;
 	GetFrames(Frames);
 
+	FILE *fOut = CreateStdioFile(OutputFileName);
 	FILE *Files[PIPE_OUTS] = { fOut, 0, 0, 0 };
 	RunPipeline(InputFileName, Files,
 	  [&](const PipeSeq &S, Translator &T, PipeOut &Out)
@@ -642,7 +788,6 @@ void RunTranslate(const string &InputFileName)
 		});
 
 	CloseStdioFile(fOut);
-	CloseStdioFile(fNtOut);
 	}
 
 void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
@@ -652,7 +797,8 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 
 	bool SingleEndless = opt(single_endless);
 	bool DoubleEndless = opt(double_endless);
-	asserta(!(SingleEndless && DoubleEndless));
+	if (SingleEndless && DoubleEndless)
+		Die("-single_endless and -double_endless are incompatible");
 
 	if (opt(circular) && opt(linear))
 		Die("-circular and -linear are incompatible");
@@ -676,8 +822,13 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 	const uint MinCodonCount = opt(mincodons);
 	const double MaxOrfNPct = opt(maxorfnpct);
 	const uint RowLen = opt(fasta_cols);
-	if (optset_orfstyle)
-		opt(orfstyle);
+	if (MinCodonCount < 1)
+		Die("-mincodons must be at least 1");
+	if (!(MaxOrfNPct >= 0.0 && MaxOrfNPct <= 100.0))
+		Die("-maxorfnpct must be in the range 0 to 100");
+// Marks the option as used, see Translator::SetOrfs.
+	if (opt(orfstyle) > 15)
+		Die("-orfstyle must be in the range 0 to 15");
 
 	string Sep = " ";
 	if (optset_sep)
@@ -687,13 +838,13 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 	if (optset_fasta_cols)
 		AlnCols = opt(fasta_cols);
 
+	vector<int> Frames;
+	GetFrames(Frames);
+
 	FILE *fAa = CreateStdioFile(opt(output));
 	FILE *fNt = CreateStdioFile(opt(ntout));
 	FILE *fFev = CreateStdioFile(opt(fevout));
 	FILE *fAln = CreateStdioFile(opt(alnout));
-
-	vector<int> Frames;
-	GetFrames(Frames);
 
 	const bool WantAa = (fAa != 0);
 	const bool WantNt = (fNt != 0);
@@ -761,7 +912,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 		if (LongestOrf && WantFev && SIZE(Hits) > 0)
 			{
 			uint OrfLength = Hits[0].AaLength;
-			double Pct = (100.0*OrfLength)/double(QL);
+			double Pct = GetOrfPct(OrfLength, QL);
 			string FevStr;
 			Ps(FevStr, "maxorf=%u/%.1f", OrfLength, Pct);
 			FevOut += Label + "\t" + FevStr + "\n";
@@ -772,7 +923,7 @@ void RunGetOrfs(const string &InputFileName, bool DefaultCircular)
 			for (uint i = 0; i < SIZE(Hits); ++i)
 				{
 				uint OrfLength = Hits[i].AaLength;
-				double Pct = (100.0*OrfLength)/double(QL);
+				double Pct = GetOrfPct(OrfLength, QL);
 				Psa(FevStr, "%smaxorf_%s=%u/%.1f",
 				  i == 0 ? "" : "\t",
 				  Hits[i].Frame > 0 ? "plus" : "minus", OrfLength, Pct);

@@ -24,6 +24,15 @@ uint GetPhase(int Endless_Plus, int Endless_Minus)
 	return 0;
 	}
 
+// Percentage written by -fevout. volatile prevents -ffast-math from multiplying
+// by 1/NtL, which rounds exact ties such as 31.25 differently in different
+// places and with different compilers.
+double GetOrfPct(uint AaLength, uint NtL)
+	{
+	volatile double Denominator = double(NtL);
+	return (100.0*AaLength)/Denominator;
+	}
+
 static bool FrameSelected(int Frame, const vector<int> &Frames,
   bool PlusOnly, bool MinusOnly)
 	{
@@ -62,7 +71,7 @@ void GetFevStr(const byte *Q, uint QL, bool Circular,
 		if (!FrameSelected(Frame, Frames, PlusOnly, MinusOnly))
 			continue;
 		T.SetFrame(Frame);
-		if (T.GetNPct(0, T.m_CodonCount) > MaxOrfNPct)
+		if (T.NPctExceeds(0, T.m_CodonCount, MaxOrfNPct))
 			continue;
 		KeptFrames.push_back(Frame);
 		KeptMets.push_back(EndlessHasMets[i]);
@@ -87,7 +96,7 @@ void GetFevStr(const byte *Q, uint QL, bool Circular,
 				uint Len = T.m_OrfAaLengths[j];
 				if (Len <= MaxLen)
 					continue;
-				if (T.GetNPct(T.m_OrfAaStarts[j], Len) > MaxOrfNPct)
+				if (T.NPctExceeds(T.m_OrfAaStarts[j], Len, MaxOrfNPct))
 					continue;
 				MaxLen = Len;
 				Any = true;
@@ -95,7 +104,7 @@ void GetFevStr(const byte *Q, uint QL, bool Circular,
 			}
 		if (Any)
 			{
-			double Pct = (100.0*MaxLen)/double(QL);
+			double Pct = GetOrfPct(MaxLen, QL);
 			Ps(Str, "maxorf=%u/%.1f", MaxLen, Pct);
 			}
 		return;

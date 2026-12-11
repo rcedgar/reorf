@@ -308,7 +308,7 @@ static void EraseHeadOrf(Translator &T, uint FirstStop, bool IncludeStop)
 static void PushOrf(Translator &T, uint Start, uint AaLength, bool HasStop,
   bool HasMet, bool Endless)
 	{
-	if (Start == UINT_MAX)
+	if (Start == UINT_MAX || AaLength == 0)
 		return;
 	if (AaLength < T.m_OrfMinCodonCount)
 		return;
@@ -375,7 +375,19 @@ static void SetOrfsStyle(Translator &T, unsigned Style)
 		return;
 		}
 
+// In a circular frame, if the last codon is a stop then codon 0 is the codon
+// after a stop.
 	bool InOrf = StartAtSeqStart;
+	if (T.m_Circular)
+		{
+		bool LastIsStop = T.IsStop(T.m_CodonCount - 1);
+		if (StartAfterStop && LastIsStop)
+			InOrf = true;
+	// The codons before this stop are at the end of the frame, so an ORF
+	// cannot start at codon 0 and be only the stop.
+		else if (T.IsStop(0) && !LastIsStop)
+			InOrf = false;
+		}
 	uint Start = 0;
 	uint FirstStop = UINT_MAX;
 	for (uint Pos = 0; Pos < T.m_CodonCount; ++Pos)
@@ -421,27 +433,6 @@ static void SetOrfsStyle(Translator &T, unsigned Style)
 				++AaLength;
 			PushOrf(T, Start, AaLength, true, T.IsMet(Start), false);
 			}
-		else if (Start == T.m_CodonCount)
-			{
-		// The stop is the last codon. The next ORF starts at codon 0
-		// unless that ORF was already emitted.
-			bool Already = false;
-			for (uint i = 0; i < SIZE(T.m_OrfAaStarts); ++i)
-				{
-				if (T.m_OrfAaStarts[i] == 0)
-					{
-					Already = true;
-					break;
-					}
-				}
-			if (!Already)
-				{
-				uint AaLength = FirstStop;
-				if (IncludeStop)
-					++AaLength;
-				PushOrf(T, 0, AaLength, true, T.IsMet(0), false);
-				}
-			}
 		}
 	else if (EndAtSeqEnd && Start < T.m_CodonCount)
 		{
@@ -465,7 +456,9 @@ void Translator::SetOrfs(uint MinCodonCount)
 
 	if (optset_orfstyle)
 		{
-		SetOrfsStyle(*this, opt(orfstyle));
+	// opt() writes a flag, avoid that when called by several threads.
+		uint Style = (optused_orfstyle ? opt_orfstyle : opt(orfstyle));
+		SetOrfsStyle(*this, Style);
 		ValidateOrfs();
 		return;
 		}
@@ -674,12 +667,10 @@ uint Translator::GetMaxOrfLength() const
 	return MaxLen;
 	}
 
-// Percent of nucleotides in codons AaStart..AaStart+AaLength-1 of the
-// current frame that are N.
-double Translator::GetNPct(uint AaStart, uint AaLength) const
+// True if more than MaxPct percent of the nucleotides in codons
+// AaStart..AaStart+AaLength-1 of the current frame are N.
+bool Translator::NPctExceeds(uint AaStart, uint AaLength, double MaxPct) const
 	{
-	if (AaLength == 0)
-		return 0.0;
 	uint NCount = 0;
 	for (uint i = 0; i < AaLength; ++i)
 		for (uint b = 0; b < 3; ++b)
@@ -688,7 +679,8 @@ double Translator::GetNPct(uint AaStart, uint AaLength) const
 			if (c == 'N' || c == 'n')
 				++NCount;
 			}
-	return (100.0*NCount)/(3.0*AaLength);
+// No division, so that a value exactly at the limit is not rounded over it.
+	return 100.0*NCount > MaxPct*(3.0*AaLength);
 	}
 
 bool Translator::CurrentFrameHasMet() const
@@ -705,13 +697,11 @@ bool Translator::CurrentFrameHasMet() const
 
 bool Translator::CurrentFrameIsEndless() const
 	{
-	bool StopFound = false;
-	bool HasMet = false;
+// A linear sequence can be too short to have a codon in this frame.
+	if (m_CodonCount == 0)
+		return false;
 	for (uint AaPos = 0; AaPos < m_CodonCount; ++AaPos)
 		{
-		char aa = GetAa(AaPos);
-		if (aa == 'M')
-			HasMet = true;
 		if (IsStop(AaPos))
 			return false;
 		}

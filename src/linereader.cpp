@@ -78,7 +78,8 @@ bool LineReader::ReadLine(t_LineBuff &Line)
 			++m_LineNr;
 			return true;
 			}
-		if (Length == Line.MaxSize)
+	// Keep one byte free for the terminating zero.
+		if (Length + 1 >= Line.MaxSize)
 			{
 			Line.Size = Length;
 			Line.Alloc(Line.MaxSize + 32*1024);
