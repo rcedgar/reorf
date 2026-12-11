@@ -2082,7 +2082,7 @@ void PrintCopyright(FILE *f)
 	if (f == 0)
 		return;
 
-	fprintf(f, "(C) Copyright 2020 Robert C. Edgar, all rights reserved.\n");
+	fprintf(f, "(C) Copyright 2020-2026 Robert C. Edgar, licensed under GPL v3.\n");
 	fprintf(f, "https://drive5.com\n");
 	}
 
